@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="sv">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>playdesc – LinkedIn-uppföljning</title>
+  <title>playdesc – LinkedIn follow-up</title>
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" href="img/playdesc-ikon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
@@ -13,72 +13,72 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Inloggning -->
+  <!-- Login -->
   <section id="login-view" class="login" hidden>
     <form id="login-form" class="login-card">
       <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"></div>
-      <h1>Logga in</h1>
-      <p class="muted">Skicka LinkedIn-meddelanden till personer ni bokat möten med.</p>
-      <label>Namn <input name="name" autocomplete="username" required></label>
-      <label>Lösenord <input name="password" type="password" autocomplete="current-password" required></label>
-      <button type="submit" class="primary block">Logga in</button>
+      <h1>Log in</h1>
+      <p class="muted">Send LinkedIn messages to people you've booked meetings with.</p>
+      <label>Name <input name="name" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary block">Log in</button>
       <p class="error" id="login-error"></p>
     </form>
   </section>
 
-  <!-- Val av version (bara administratörer) -->
+  <!-- Version chooser (admins only) -->
   <section id="chooser-view" class="chooser" hidden>
     <div class="chooser-inner">
       <img src="img/playdesc-logo.svg" alt="playdesc" class="logo">
-      <h1>Hej <span class="chooser-name"></span>, vad vill du öppna?</h1>
+      <h1>Hi <span class="chooser-name"></span>, what would you like to open?</h1>
       <div class="chooser-cards">
         <button class="choice" data-version="v1">
           <span class="sq c-blue big">MB</span>
           <span class="choice-title">Meeting booked</span>
-          <span class="muted">Version 1 · LinkedIn-uppföljning av bokade möten. Det här ser användarna.</span>
+          <span class="muted">Version 1 · LinkedIn follow-up for booked meetings. This is what users see.</span>
         </button>
         <button class="choice" data-version="v2">
           <span class="sq c-ink big">V2</span>
           <span class="choice-title">Version 2</span>
-          <span class="muted">Nästa version av appen. Bara administratörer har tillgång.</span>
+          <span class="muted">The next version of the app. Admins only.</span>
         </button>
       </div>
-      <button class="link small chooser-logout" data-logout>Logga ut</button>
+      <button class="link small chooser-logout" data-logout>Log out</button>
     </div>
   </section>
 
-  <!-- Version 2 (bara administratörer) -->
+  <!-- Version 2 (admins only) -->
   <div id="v2-view" class="shell" hidden>
     <aside class="sidebar">
       <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"><span class="chip-brand">Version 2</span></div>
       <nav class="nav">
         <div class="nav-section">Version 2</div>
-        <button data-v2tab="overview" class="active"><span class="sq c-ink">Ö</span>Översikt</button>
+        <button data-v2tab="overview" class="active"><span class="sq c-ink">O</span>Overview</button>
         <button data-v2tab="newcontacts"><span class="sq c-green">NC</span>New Contacts</button>
-        <button data-v2tab="watched"><span class="sq c-purple">BK</span>Bevakade</button>
-        <button data-v2tab="companies"><span class="sq c-teal">FM</span>Företagsmatchning</button>
-        <div class="nav-section">Inställningar</div>
+        <button data-v2tab="watched"><span class="sq c-purple">W</span>Watched</button>
+        <button data-v2tab="companies"><span class="sq c-teal">CM</span>Company match</button>
+        <div class="nav-section">Settings</div>
         <button data-v2tab="linkedin"><span class="sq c-blue">LI</span>LinkedIn Setup</button>
         <button data-v2tab="webhooks"><span class="sq c-orange">WH</span>Webhooks</button>
       </nav>
       <div class="sidebar-foot">
         <div class="me"><span class="avatar sm c-green v2-avatar"></span><span class="v2-name"></span></div>
-        <div class="foot-links"><button class="link small" data-switch-version>Byt version</button><button class="link small" data-logout>Logga ut</button></div>
+        <div class="foot-links"><button class="link small" data-switch-version>Switch version</button><button class="link small" data-logout>Log out</button></div>
       </div>
     </aside>
     <div class="main">
-      <header class="crumb"><span class="sq c-ink" id="v2-crumb-sq">Ö</span><span id="v2-crumb-label">Översikt</span></header>
+      <header class="crumb"><span class="sq c-ink" id="v2-crumb-sq">O</span><span id="v2-crumb-label">Overview</span></header>
       <main class="page">
         <section id="v2tab-overview" class="v2tab">
         <div class="page-head">
           <h1>Version 2</h1>
-          <p class="muted">Här byggs nästa version av appen. Bara administratörer ser den här delen – användarna fortsätter att använda Meeting booked.</p>
+          <p class="muted">The next version of the app is being built here. Only admins can see this part – users keep using Meeting booked.</p>
         </div>
         <div class="panel v2-empty">
           <span class="sq c-ink big">V2</span>
-          <h2>Under uppbyggnad</h2>
-          <p class="muted">Inget innehåll ännu.</p>
-          <button class="primary" data-goto-v1>Gå till Meeting booked</button>
+          <h2>Under construction</h2>
+          <p class="muted">Nothing here yet.</p>
+          <button class="primary" data-goto-v1>Go to Meeting booked</button>
         </div>
         </section>
 
@@ -86,19 +86,19 @@
           <div class="page-head row-head">
             <div>
               <h1>New Contacts</h1>
-              <p class="muted" id="nc-sub">Nya kontakter och kontakternas aktivitet på de kopplade LinkedIn-kontona.</p>
+              <p class="muted" id="nc-sub">New connections and their activity on the connected LinkedIn accounts.</p>
             </div>
-            <button id="nc-sync" class="primary">Hämta nya</button>
+            <button id="nc-sync" class="primary">Fetch new</button>
           </div>
           <div class="toolbar">
-            <select id="nc-account"><option value="">Alla konton</option></select>
+            <select id="nc-account"><option value="">All accounts</option></select>
             <select id="nc-kind">
-              <option value="">Allt</option>
-              <option value="new_contact">Nya kontakter</option>
-              <option value="post">Inlägg</option>
-              <option value="reshare">Delningar</option>
-              <option value="comment">Kommentarer</option>
-              <option value="reaction">Reaktioner</option>
+              <option value="">Everything</option>
+              <option value="new_contact">New connections</option>
+              <option value="post">Posts</option>
+              <option value="reshare">Reshares</option>
+              <option value="comment">Comments</option>
+              <option value="reaction">Reactions</option>
             </select>
           </div>
           <div id="nc-notice" class="notice"></div>
@@ -107,58 +107,58 @@
 
         <section id="v2tab-companies" class="v2tab" hidden>
           <div class="page-head">
-            <h1>Företagsmatchning</h1>
-            <p class="muted">Skicka in ett företag (namn, domän och/eller LinkedIn-adress) så letar appen upp vilka som jobbar där och är förstagradskontakter till något av de anslutna LinkedIn-kontona.</p>
+            <h1>Company match</h1>
+            <p class="muted">Submit a company (name, domain and/or LinkedIn URL) and the app finds the people who work there and are first-degree connections of any of the connected LinkedIn accounts.</p>
           </div>
 
           <div class="fm-grid">
             <div class="panel">
-              <h2>Ta emot via webhook</h2>
-              <p class="small muted">Skicka ett <code>POST</code>-anrop med JSON till adressen nedan – t.ex. från Zapier, Make, n8n eller ert CRM. Svaret innehåller kontakterna direkt.</p>
-              <div class="secret-box"><input readonly id="fm-url"><button type="button" id="fm-copy">Kopiera</button></div>
-              <button type="button" id="fm-rotate" class="link small">Skapa ny adress (den gamla slutar fungera)</button>
+              <h2>Receive via webhook</h2>
+              <p class="small muted">Send a <code>POST</code> request with JSON to the URL below – e.g. from Zapier, Make, n8n or your CRM. The response contains the contacts right away.</p>
+              <div class="secret-box"><input readonly id="fm-url"><button type="button" id="fm-copy">Copy</button></div>
+              <button type="button" id="fm-rotate" class="link small">Create new URL (the old one stops working)</button>
               <details class="fm-docs">
-                <summary class="small"><strong>Exempel</strong> på anrop och svar</summary>
-                <pre class="code">POST &lt;adressen ovan&gt;
+                <summary class="small"><strong>Example</strong> request and response</summary>
+                <pre class="code">POST &lt;the URL above&gt;
 Content-Type: application/json
 
 {
-  "company_name": "Acme AB",
-  "domain": "acme.se",
+  "company_name": "Acme Inc",
+  "domain": "acme.com",
   "linkedin_url": "https://www.linkedin.com/company/acme"
 }</pre>
-                <p class="small">Bara ett av fälten krävs. Fältnamn som <code>companyName</code>, <code>website</code> och <code>linkedin</code> fungerar också, liksom en lista med upp till 10 företag. Nyckeln kan i stället skickas i headern <code>X-Playdesc-Token</code> eller <code>Authorization: Bearer …</code>.</p>
+                <p class="small">Only one of the fields is required. Field names such as <code>companyName</code>, <code>website</code> and <code>linkedin</code> also work, as does a list of up to 10 companies. The key can instead be sent in the <code>X-Playdesc-Token</code> or <code>Authorization: Bearer …</code> header.</p>
                 <pre class="code">{
   "lookup_id": 12,
   "status": "done",
-  "company": { "name": "Acme AB", "domain": "acme.se",
+  "company": { "name": "Acme Inc", "domain": "acme.com",
                "linkedin_url": "https://www.linkedin.com/company/acme",
                "matched_by": "domain" },
   "connection_count": 1,
   "connections": [
-    { "name": "Karin Ström", "headline": "Marknadschef på Acme",
-      "location": "Stockholm", "profile_url": "https://www.linkedin.com/in/…",
+    { "name": "Karen Stone", "headline": "Head of Marketing at Acme",
+      "location": "London", "profile_url": "https://www.linkedin.com/in/…",
       "connected_to": { "account_id": "…", "account_name": "niklas@…" } }
   ]
 }</pre>
-                <p class="small muted">Samma företag inom ett dygn ger det sparade resultatet (<code>"reused": true</code>) utan nya sökningar.</p>
+                <p class="small muted">The same company within 24 hours returns the saved result (<code>"reused": true</code>) without new searches.</p>
               </details>
             </div>
 
             <form class="panel" id="fm-form">
-              <h2>Sök manuellt</h2>
-              <label>Företagsnamn <input name="company_name" placeholder="Acme AB"></label>
-              <label>Domän <input name="domain" placeholder="acme.se"></label>
-              <label>LinkedIn-adress (valfri) <input name="linkedin_url" placeholder="https://www.linkedin.com/company/acme"></label>
-              <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="force" style="width:auto;margin:0"> Sök igen även om företaget sökts nyligen</label>
-              <div class="row"><button class="primary" id="fm-search">Sök kontakter</button></div>
+              <h2>Search manually</h2>
+              <label>Company name <input name="company_name" placeholder="Acme Inc"></label>
+              <label>Domain <input name="domain" placeholder="acme.com"></label>
+              <label>LinkedIn URL (optional) <input name="linkedin_url" placeholder="https://www.linkedin.com/company/acme"></label>
+              <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="force" style="width:auto;margin:0"> Search again even if the company was searched recently</label>
+              <div class="row"><button class="primary" id="fm-search">Find contacts</button></div>
             </form>
           </div>
 
-          <h3>Mottagna företag</h3>
+          <h3>Received companies</h3>
           <div class="table-wrap">
             <table class="grid" id="fm-table">
-              <thead><tr><th>Mottaget</th><th>Företag</th><th>Källa</th><th>Status</th><th>Kontakter</th><th></th></tr></thead>
+              <thead><tr><th>Received</th><th>Company</th><th>Source</th><th>Status</th><th>Contacts</th><th></th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -166,24 +166,24 @@ Content-Type: application/json
 
         <section id="v2tab-watched" class="v2tab" hidden>
           <div class="page-head">
-            <h1>Bevakade kontakter</h1>
-            <p class="muted">För bevakade kontakter hämtas inlägg, delningar, kommentarer och reaktioner till tidslinjen – en gång per dygn och kontakt (ca 3 credits). Övriga kontakters inlägg syns via kontonas flöde.</p>
+            <h1>Watched contacts</h1>
+            <p class="muted">For watched contacts, posts, reshares, comments and reactions are fetched to the timeline – once a day per contact (approx. 3 credits). Other contacts' posts appear via the accounts' feeds.</p>
           </div>
           <div class="panel wa-panel">
             <form id="wa-form" class="row" style="margin-top:0">
-              <input id="wa-url" type="text" inputmode="url" placeholder="https://www.linkedin.com/in/namn" style="flex:1;min-width:220px">
-              <button class="primary">Bevaka</button>
+              <input id="wa-url" type="text" inputmode="url" placeholder="https://www.linkedin.com/in/name" style="flex:1;min-width:220px">
+              <button class="primary">Watch</button>
             </form>
             <div class="row">
-              <button id="wa-mb" type="button">Lägg till alla från Meeting booked</button>
-              <button id="wa-nc" type="button">Lägg till alla nya kontakter</button>
+              <button id="wa-mb" type="button">Add everyone from Meeting booked</button>
+              <button id="wa-nc" type="button">Add all new connections</button>
             </div>
-            <label style="display:flex;gap:8px;align-items:center;margin-bottom:0"><input type="checkbox" id="wa-auto" style="width:auto;margin:0"> Bevaka nya kontakter automatiskt när de dyker upp</label>
+            <label style="display:flex;gap:8px;align-items:center;margin-bottom:0"><input type="checkbox" id="wa-auto" style="width:auto;margin:0"> Automatically watch new connections when they appear</label>
           </div>
           <p class="muted small" id="wa-count" style="margin:12px 0 8px"></p>
           <div class="table-wrap">
             <table class="grid" id="wa-table">
-              <thead><tr><th>Kontakt</th><th>Tillagd av</th><th>Senast hämtad</th><th>Aktiviteter</th><th></th></tr></thead>
+              <thead><tr><th>Contact</th><th>Added by</th><th>Last fetched</th><th>Activities</th><th></th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -193,44 +193,44 @@ Content-Type: application/json
           <div class="page-head row-head">
             <div>
               <h1>Webhooks</h1>
-              <p class="muted">Varje ny kontakt i New Contacts skickas som JSON (POST) till webhookarna nedan – t.ex. till Zapier, Make, n8n eller ert CRM.</p>
+              <p class="muted">Every new connection in New Contacts is sent as JSON (POST) to the webhooks below – e.g. to Zapier, Make, n8n or your CRM.</p>
             </div>
-            <button id="wh-new" class="primary">+ Ny webhook</button>
+            <button id="wh-new" class="primary">+ New webhook</button>
           </div>
           <div class="table-wrap">
             <table class="grid" id="wh-table">
-              <thead><tr><th>Namn</th><th>Adress</th><th>Konton</th><th>Status</th><th>Leveranser</th><th></th></tr></thead>
+              <thead><tr><th>Name</th><th>URL</th><th>Accounts</th><th>Status</th><th>Deliveries</th><th></th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
 
-          <h3>Senaste leveranser</h3>
+          <h3>Recent deliveries</h3>
           <div class="table-wrap">
             <table class="grid" id="wh-deliveries">
-              <thead><tr><th>Tid</th><th>Kontakt</th><th>Webhook</th><th>Resultat</th><th></th></tr></thead>
+              <thead><tr><th>Time</th><th>Contact</th><th>Webhook</th><th>Result</th><th></th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
 
           <details class="panel wh-docs">
-            <summary><strong>Vad som skickas</strong> och hur mottagaren kontrollerar att det kommer från playdesc</summary>
-            <p class="small">Ett <code>POST</code>-anrop med <code>Content-Type: application/json</code> per ny kontakt:</p>
+            <summary><strong>What is sent</strong> and how the receiver verifies it comes from playdesc</summary>
+            <p class="small">One <code>POST</code> request with <code>Content-Type: application/json</code> per new connection:</p>
             <pre class="code">{
   "event": "new_contact",
   "test": false,
   "contact": {
-    "name": "Anna Svensson",
-    "job_title": "VD på Exempel AB",
-    "profile_url": "https://www.linkedin.com/in/anna-svensson",
+    "name": "Anna Smith",
+    "job_title": "CEO at Example Inc",
+    "profile_url": "https://www.linkedin.com/in/anna-smith",
     "profile_picture": "https://media.licdn.com/…"
   },
   "linkedin_account": { "id": "6b07ed63…", "name": "niklas@…" },
   "source": "detected",
   "detected_at": "2026-12-01T13:27:00.000Z"
 }</pre>
-            <p class="small"><code>source</code> är <code>accepted_invitation</code> när personen accepterade en förfrågan från Meeting booked-kontot, annars <code>detected</code>. Testanrop har <code>"test": true</code>.</p>
-            <p class="small"><strong>Signatur:</strong> headern <code>X-Playdesc-Signature: v1=&lt;hex&gt;</code> är HMAC-SHA256 med webhookens hemliga nyckel över <code>&lt;X-Playdesc-Timestamp&gt;.&lt;rå body&gt;</code>. Kontrollen är valfri men rekommenderas.</p>
-            <p class="small"><strong>Omförsök:</strong> svarar mottagaren inte med 2xx inom 8 sekunder görs nya försök efter 1, 5, 30, 120 och 720 minuter (sammanlagt 6 försök). Försöken körs när New Contacts hämtar nya kontakter och vid den dagliga kontrollen.</p>
+            <p class="small"><code>source</code> is <code>accepted_invitation</code> when the person accepted an invite from the Meeting booked account, otherwise <code>detected</code>. Test requests have <code>"test": true</code>.</p>
+            <p class="small"><strong>Signature:</strong> the <code>X-Playdesc-Signature: v1=&lt;hex&gt;</code> header is an HMAC-SHA256 using the webhook's secret key over <code>&lt;X-Playdesc-Timestamp&gt;.&lt;raw body&gt;</code>. Verifying it is optional but recommended.</p>
+            <p class="small"><strong>Retries:</strong> if the receiver doesn't respond with 2xx within 8 seconds, new attempts are made after 1, 5, 30, 120 and 720 minutes (6 attempts in total). Retries run when New Contacts fetches new connections and during the daily check.</p>
           </details>
         </section>
 
@@ -238,23 +238,23 @@ Content-Type: application/json
           <div class="page-head row-head">
             <div>
               <h1>LinkedIn Setup</h1>
-              <p class="muted" id="li-count">Konton som är kopplade till LinkupAPI.</p>
+              <p class="muted" id="li-count">Accounts connected to LinkupAPI.</p>
             </div>
-            <button id="li-refresh">Uppdatera</button>
+            <button id="li-refresh">Refresh</button>
           </div>
           <div class="table-wrap">
             <table class="grid" id="li-table">
-              <thead><tr><th>Konto</th><th>Plattform</th><th>Status</th><th>Land</th><th>Licenser</th><th>Kopplat</th><th>Senast uppdaterat</th></tr></thead>
+              <thead><tr><th>Account</th><th>Platform</th><th>Status</th><th>Country</th><th>Licences</th><th>Connected</th><th>Last updated</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
-          <p class="small muted" style="margin-top:10px">Kontot märkt <strong>Används av Meeting booked</strong> är det som skickar meddelanden och connect-förfrågningar (LINKUP_ACCOUNT_ID i Vercel).</p>
+          <p class="small muted" style="margin-top:10px">The account marked <strong>Used by Meeting booked</strong> is the one that sends messages and connection requests (LINKUP_ACCOUNT_ID in Vercel).</p>
         </section>
       </main>
     </div>
   </div>
 
-  <!-- Appen (Meeting booked, version 1) -->
+  <!-- The app (Meeting booked, version 1) -->
   <div id="app-view" class="shell" hidden>
     <aside class="sidebar">
       <div class="brand">
@@ -263,22 +263,22 @@ Content-Type: application/json
       </div>
 
       <nav class="nav">
-        <div class="nav-section">Utskick</div>
-        <button data-tab="send" class="active"><span class="sq c-blue">S</span>Skicka</button>
-        <button data-tab="log"><span class="sq c-green">L</span>Logg</button>
+        <div class="nav-section">Outreach</div>
+        <button data-tab="send" class="active"><span class="sq c-blue">S</span>Send</button>
+        <button data-tab="log"><span class="sq c-green">L</span>Log</button>
 
-        <div class="nav-section">Databas</div>
-        <button data-tab="contacts"><span class="sq c-teal">K</span>Kontakter</button>
-        <button data-tab="templates"><span class="sq c-purple">M</span>Mallar</button>
+        <div class="nav-section">Database</div>
+        <button data-tab="contacts"><span class="sq c-teal">C</span>Contacts</button>
+        <button data-tab="templates"><span class="sq c-purple">T</span>Templates</button>
 
         <div class="nav-section admin-only" hidden>Admin</div>
-        <button data-tab="users" class="admin-only" hidden><span class="sq c-orange">A</span>Användare</button>
+        <button data-tab="users" class="admin-only" hidden><span class="sq c-orange">U</span>Users</button>
       </nav>
 
       <div class="sidebar-foot">
-        <span id="mock-badge" class="chip warn" hidden title="Inget skickas till LinkedIn">Testläge</span>
+        <span id="mock-badge" class="chip warn" hidden title="Nothing is sent to LinkedIn">Test mode</span>
         <div class="me"><span class="avatar sm" id="user-avatar"></span><span id="user-name"></span></div>
-        <div class="foot-links"><button id="change-password" class="link small" hidden>Byt lösenord</button><button class="link small admin-only" data-switch-version hidden>Byt version</button><button id="logout" class="link small">Logga ut</button></div>
+        <div class="foot-links"><button id="change-password" class="link small" hidden>Change password</button><button class="link small admin-only" data-switch-version hidden>Switch version</button><button id="logout" class="link small">Log out</button></div>
       </div>
     </aside>
 
@@ -288,111 +288,111 @@ Content-Type: application/json
       </header>
 
       <main class="page">
-        <!-- Skicka -->
+        <!-- Send -->
         <section id="tab-send" class="tab">
           <div class="page-head">
-            <h1>Skicka meddelande</h1>
-            <p class="muted">Sök fram personen du bokat möte med, välj mall och skicka.</p>
+            <h1>Send message</h1>
+            <p class="muted">Find the person you booked a meeting with, choose a template and send.</p>
           </div>
           <div class="send-layout">
             <div class="panel search-panel">
-              <input id="search" type="search" placeholder="Sök på namn eller företag…" autocomplete="off">
+              <input id="search" type="search" placeholder="Search by name or company…" autocomplete="off">
               <p id="search-meta" class="muted small"></p>
               <ul id="results" class="results"></ul>
-              <button id="add-contact" class="link small">+ Lägg till person manuellt</button>
+              <button id="add-contact" class="link small">+ Add person manually</button>
             </div>
             <div id="detail" class="panel detail">
-              <p class="muted empty">Sök och välj en person till vänster.</p>
+              <p class="muted empty">Search for and select a person on the left.</p>
             </div>
           </div>
         </section>
 
-        <!-- Kontakter -->
+        <!-- Contacts -->
         <section id="tab-contacts" class="tab" hidden>
           <div class="page-head row-head">
             <div>
-              <h1>Kontakter</h1>
+              <h1>Contacts</h1>
               <p class="muted" id="contacts-count"></p>
             </div>
-            <button id="toggle-import" class="primary">Importera ringlista</button>
+            <button id="toggle-import" class="primary">Import call list</button>
           </div>
 
           <div id="import-panel" class="panel import-panel" hidden>
-            <h2>Importera ringlista</h2>
-            <p class="small">Ladda upp en CSV-fil (från Excel: <em>Spara som → CSV</em>) eller klistra in direkt. Första raden ska vara rubriker:
-              <code>Förnamn</code> <code>Efternamn</code> (eller <code>Namn</code>), <code>Företag</code>, <code>Titel</code>, <code>LinkedIn</code>, <code>E-post</code>, <code>Telefon</code>.</p>
-            <p class="small muted">Personer som redan finns (samma LinkedIn-URL) uppdateras i stället för att dubbleras.</p>
+            <h2>Import call list</h2>
+            <p class="small">Upload a CSV file (from Excel: <em>Save as → CSV</em>) or paste it directly. The first row must contain headers:
+              <code>First name</code> <code>Last name</code> (or <code>Name</code>), <code>Company</code>, <code>Title</code>, <code>LinkedIn</code>, <code>Email</code>, <code>Phone</code>. Swedish headers work too.</p>
+            <p class="small muted">People who already exist (same LinkedIn URL) are updated instead of duplicated.</p>
             <input type="file" id="import-file" accept=".csv,.txt,text/csv">
-            <textarea id="import-text" rows="8" placeholder="Förnamn;Efternamn;Företag;LinkedIn&#10;Anna;Svensson;Exempel AB;https://www.linkedin.com/in/annasvensson"></textarea>
+            <textarea id="import-text" rows="8" placeholder="First name;Last name;Company;LinkedIn&#10;Anna;Smith;Example Inc;https://www.linkedin.com/in/annasmith"></textarea>
             <div class="row">
-              <button id="import-btn" class="primary">Importera</button>
+              <button id="import-btn" class="primary">Import</button>
               <span id="import-result" class="small"></span>
             </div>
           </div>
 
           <div class="toolbar">
-            <input id="contacts-search" type="search" placeholder="Sök…" autocomplete="off">
+            <input id="contacts-search" type="search" placeholder="Search…" autocomplete="off">
             <select id="contacts-status">
-              <option value="">Alla statusar</option>
-              <option value="connected">Connectade</option>
-              <option value="pending_sent">Inbjudan skickad</option>
-              <option value="pending_received">Har bjudit in dig</option>
-              <option value="not_connected">Ej connectade</option>
-              <option value="unknown">Okänd status</option>
-              <option value="no_url">Saknar LinkedIn</option>
+              <option value="">All statuses</option>
+              <option value="connected">Connected</option>
+              <option value="pending_sent">Invite sent</option>
+              <option value="pending_received">Invited you</option>
+              <option value="not_connected">Not connected</option>
+              <option value="unknown">Unknown status</option>
+              <option value="no_url">No LinkedIn</option>
             </select>
           </div>
           <div class="table-wrap">
             <table class="grid" id="contacts-table">
-              <thead><tr><th>Namn</th><th>Företag</th><th>Status</th><th>Titel</th></tr></thead>
+              <thead><tr><th>Name</th><th>Company</th><th>Status</th><th>Title</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
         </section>
 
-        <!-- Mallar -->
+        <!-- Templates -->
         <section id="tab-templates" class="tab" hidden>
           <div class="page-head row-head">
             <div>
-              <h1>Mallar</h1>
-              <p class="muted">Platshållare: <code>{förnamn}</code> <code>{efternamn}</code> <code>{namn}</code> <code>{företag}</code> <code>{titel}</code> <code>{mötesdatum}</code> <code>{mötestid}</code> <code>{bokare}</code></p>
+              <h1>Templates</h1>
+              <p class="muted">Placeholders: <code>{firstname}</code> <code>{lastname}</code> <code>{name}</code> <code>{company}</code> <code>{title}</code> <code>{meetingdate}</code> <code>{meetingtime}</code> <code>{booker}</code></p>
             </div>
-            <button id="new-template" class="primary">+ Ny mall</button>
+            <button id="new-template" class="primary">+ New template</button>
           </div>
           <div id="template-list" class="template-grid"></div>
         </section>
 
-        <!-- Användare -->
+        <!-- Users -->
         <section id="tab-users" class="tab" hidden>
           <div class="page-head row-head">
             <div>
-              <h1>Användare</h1>
-              <p class="muted" id="users-count">Personer som kan logga in och skicka meddelanden.</p>
+              <h1>Users</h1>
+              <p class="muted" id="users-count">People who can log in and send messages.</p>
             </div>
-            <button id="new-user" class="primary">+ Ny användare</button>
+            <button id="new-user" class="primary">+ New user</button>
           </div>
           <div class="table-wrap">
             <table class="grid" id="users-table">
-              <thead><tr><th>Namn</th><th>Roll</th><th>Senast inloggad</th><th>Tillagd</th><th></th></tr></thead>
+              <thead><tr><th>Name</th><th>Role</th><th>Last login</th><th>Added</th><th></th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
-          <p class="small muted" style="margin-top:10px"><strong>Användare</strong> kan importera, söka och skicka. <strong>Administratörer</strong> kan dessutom lägga till och ta bort användare. Konton märkta <em>Fast</em> ligger i Vercel (APP_USERS) och ändras där.</p>
+          <p class="small muted" style="margin-top:10px"><strong>Users</strong> can import, search and send. <strong>Admins</strong> can also add and remove users. Accounts marked <em>Fixed</em> are defined in Vercel (APP_USERS) and are changed there.</p>
         </section>
 
-        <!-- Logg -->
+        <!-- Log -->
         <section id="tab-log" class="tab" hidden>
           <div class="page-head row-head">
             <div>
-              <h1>Logg</h1>
-              <p class="muted">Köade meddelanden skickas automatiskt när personen accepterat connect-förfrågan.</p>
+              <h1>Log</h1>
+              <p class="muted">Queued messages are sent automatically once the person has accepted the connection request.</p>
             </div>
-            <button id="process-now">Kolla väntande nu</button>
+            <button id="process-now">Check pending now</button>
           </div>
           <div class="notice" id="webhook-status"></div>
           <div class="table-wrap">
             <table class="grid" id="log-table">
-              <thead><tr><th>Skapad</th><th>Person</th><th>Status</th><th>Av</th><th>Meddelande</th><th></th></tr></thead>
+              <thead><tr><th>Created</th><th>Person</th><th>Status</th><th>By</th><th>Message</th><th></th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
