@@ -358,6 +358,7 @@ async function loadCompanies() {
         <span class="fm-item-body">
           <span class="fm-item-name">${esc(name)}</span>
           <span class="fm-item-meta">${[l.domain ? esc(l.domain) : '', fmtDateTime(l.last_received_at || l.received_at), l.source === 'webhook' ? 'Webhook' : 'Manual'].filter(Boolean).join(' · ')}</span>
+          ${l.latest_signal ? `<span class="fm-item-signal">⚡ ${esc(l.latest_signal)}</span>` : ''}
         </span>
         <span class="fm-item-right">${right}</span>
       </button>`;
@@ -374,7 +375,7 @@ async function loadCompanies() {
 async function renderCompanyDetail(id) {
   const panel = $('#fm-panel');
   try {
-    const { lookup: l, matches } = await api('/v2/companies/' + id);
+    const { lookup: l, matches, signals = [] } = await api('/v2/companies/' + id);
     if (fm.open !== id) return;
     // Samma person kan vara kontakt till flera konton: visa personen en gång med alla konton.
     const people = new Map();
@@ -404,6 +405,13 @@ async function renderCompanyDetail(id) {
         </div>
       </div>
       ${l.error ? `<div class="notice small"><span class="chip bad">Error</span> ${esc(l.error)}</div>` : ''}
+      ${signals.length ? `<div class="fm-signal">
+        <div class="fm-signal-head">Signal – why reach out <span>${fmtDateTime(signals[0].received_at)}${signals[0].source === 'manual' ? ' · ' + esc(signals[0].received_by) : ' · Webhook'}</span></div>
+        <div class="fm-signal-text">${esc(signals[0].text)}</div>
+        ${signals.length > 1 ? `<details><summary>${signals.length - 1} earlier ${signals.length - 1 === 1 ? 'signal' : 'signals'}</summary>${signals.slice(1).map((s) => `<div class="fm-signal-old">
+          <div class="meta">${fmtDateTime(s.received_at)}${s.source === 'manual' ? ' · ' + esc(s.received_by) : ' · Webhook'}</div><div class="fm-signal-text">${esc(s.text)}</div></div>`).join('')}</details>` : ''}
+        <details class="fm-signal-add"><summary>Add a signal</summary><textarea id="fm-signal-new" rows="3" placeholder="What happened and why is it relevant now?"></textarea><div class="row"><button type="button" id="fm-signal-save" class="primary small">Save signal</button></div></details>
+      </div>` : `<details class="fm-signal-empty"><summary class="muted">No signal received – add one</summary><textarea id="fm-signal-new" rows="3" placeholder="What happened and why is it relevant now?"></textarea><div class="row"><button type="button" id="fm-signal-save" class="primary small">Save signal</button></div></details>`}
       <div class="fm-summary">
         <div><strong>${list.length}</strong><span>${list.length === 1 ? 'person' : 'people'} you know</span></div>
         <div><strong>${accounts.size}</strong><span>${accounts.size === 1 ? 'account' : 'accounts'} connected</span></div>
@@ -431,6 +439,13 @@ async function renderCompanyDetail(id) {
       const pos = e.target.selectionStart;
       renderCompanyDetail(id).then(() => { const f = $('#fm-filter'); if (f) { f.focus(); f.setSelectionRange(pos, pos); } });
     });
+    $('#fm-signal-save')?.addEventListener('click', async (e) => {
+      const text = $('#fm-signal-new').value.trim();
+      if (!text) return toast('Write the signal first.', true);
+      e.target.disabled = true;
+      try { await api(`/v2/companies/${id}/signals`, { body: { text } }); toast('Signal saved'); } catch (err) { toast(err.message, true); }
+      loadCompanies();
+    });
     $('#fm-rerun').addEventListener('click', async (e) => {
       e.target.disabled = true; e.target.textContent = 'Searching…';
       try { const r = await api(`/v2/companies/${id}/rerun`, { body: {} }); toast(`${r.matches.length} ${r.matches.length === 1 ? 'connection' : 'connections'} found`); } catch (err) { toast(err.message, true); }
@@ -447,7 +462,7 @@ async function renderCompanyDetail(id) {
 $('#fm-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
-  const body = { company_name: fd.get('company_name'), domain: fd.get('domain'), linkedin_url: fd.get('linkedin_url'), force: fd.get('force') === 'on' };
+  const body = { company_name: fd.get('company_name'), domain: fd.get('domain'), linkedin_url: fd.get('linkedin_url'), signal: fd.get('signal'), force: fd.get('force') === 'on' };
   const btn = $('#fm-search');
   btn.disabled = true; btn.textContent = 'Searching…';
   try {

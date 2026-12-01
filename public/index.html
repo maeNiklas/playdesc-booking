@@ -119,6 +119,7 @@
             <input name="company_name" placeholder="Company name" aria-label="Company name">
             <input name="domain" placeholder="Domain, e.g. acme.com" aria-label="Domain">
             <input name="linkedin_url" placeholder="LinkedIn URL (optional)" aria-label="LinkedIn URL">
+            <textarea name="signal" rows="1" placeholder="Signal – why reach out now? (optional)" aria-label="Signal"></textarea>
             <label class="fm-force" title="Search again even if the company was searched in the last 24 hours"><input type="checkbox" name="force"> Fresh search</label>
             <button class="primary" id="fm-search">Find contacts</button>
           </form>
@@ -150,15 +151,19 @@ Content-Type: application/json
 {
   "company_name": "Acme Inc",
   "domain": "acme.com",
-  "linkedin_url": "https://www.linkedin.com/company/acme"
+  "linkedin_url": "https://www.linkedin.com/company/acme",
+  "signal": "Acme just raised a Series B and is hiring 5 sales reps –
+             a good time to talk about scaling their outbound."
 }</pre>
-                <p class="small">Only one of the fields is required. Field names such as <code>companyName</code>, <code>website</code> and <code>linkedin</code> also work, as does a list of up to 10 companies. The key can instead be sent in the <code>X-Playdesc-Token</code> or <code>Authorization: Bearer …</code> header.</p>
+                <p class="small">Only one of <code>company_name</code>, <code>domain</code> and <code>linkedin_url</code> is required. <code>signal</code> is optional free text (up to 10,000 characters) about the signal and why the company is relevant to contact – it is shown with the company in Company match. <code>reason</code>, <code>context</code> and <code>notes</code> also work as field names. If the same company is sent again, each new signal is saved with its time. Field names such as <code>companyName</code>, <code>website</code> and <code>linkedin</code> also work, as does a list of up to 10 companies. The key can instead be sent in the <code>X-Playdesc-Token</code> or <code>Authorization: Bearer …</code> header.</p>
                 <pre class="code">{
   "lookup_id": 12,
   "status": "done",
   "company": { "name": "Acme Inc", "domain": "acme.com",
                "linkedin_url": "https://www.linkedin.com/company/acme",
                "matched_by": "domain" },
+  "signal": "Acme just raised a Series B and is hiring 5 sales reps – …",
+  "signal_count": 1,
   "connection_count": 1,
   "connections": [
     { "name": "Karen Stone", "headline": "Head of Marketing at Acme",

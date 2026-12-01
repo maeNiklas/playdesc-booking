@@ -155,6 +155,17 @@ const SCHEMA = `
     processed_at TIMESTAMPTZ
   );
 
+  -- Signals: free text about why the company is relevant to contact. One row per received signal.
+  CREATE TABLE IF NOT EXISTS company_signals (
+    id SERIAL PRIMARY KEY,
+    lookup_id INTEGER NOT NULL REFERENCES company_lookups(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'webhook',
+    received_by TEXT NOT NULL DEFAULT '',
+    received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS company_signals_lookup ON company_signals (lookup_id, received_at DESC);
+
   CREATE TABLE IF NOT EXISTS company_lookup_matches (
     id SERIAL PRIMARY KEY,
     lookup_id INTEGER NOT NULL REFERENCES company_lookups(id) ON DELETE CASCADE,

@@ -312,6 +312,15 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { companies } = await getCtx();
     res.json(await companies.process(toId(req.params.id)));
   }));
+  app.post('/api/v2/companies/:id/signals', requireAdmin, wrap(async (req, res) => {
+    const { companies } = await getCtx();
+    const text = String((req.body && req.body.text) || '').trim();
+    if (!text) throw httpError(400, 'The signal text is empty.');
+    const id = toId(req.params.id);
+    if (!(await companies.get(id))) throw httpError(404, 'The search does not exist.');
+    await companies.addSignal(id, text.slice(0, 10000), { source: 'manual', receivedBy: req.user });
+    res.json(await companies.get(id));
+  }));
   app.delete('/api/v2/companies/:id', requireAdmin, wrap(async (req, res) => {
     const { companies } = await getCtx();
     await companies.remove(toId(req.params.id));

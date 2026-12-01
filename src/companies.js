@@ -8,6 +8,7 @@ const PEOPLE_COUNT = 50; // per account: 5 credits if all 50 hit
 const CANDIDATES_TO_VERIFY = 3; // company pages checked against the domain (1 credit each)
 const REUSE_WINDOW_HOURS = 24; // same company within 24 hours: reuse the result instead of searching again
 
+const SIGNAL_MAX = 10000;
 const clip = (s, n = 500) => (s == null ? null : String(s).trim().slice(0, n)) || null;
 
 function normalizeDomain(value) {
@@ -59,7 +60,10 @@ function parseCompanyInput(body = {}) {
     throw httpError(400, 'Provide at least one of company_name, domain or linkedin_url.');
   }
   if (linkedinRaw && !linkedinUrl) throw httpError(400, 'linkedin_url must be a company page, e.g. https://www.linkedin.com/company/example');
-  return { name, domain, linkedinUrl };
+  // Free text about the signal and why the company is relevant to contact now.
+  const signalRaw = pick('signal', 'signal_text', 'signalText', 'signal_description', 'reason', 'why', 'context', 'insight', 'trigger', 'notes', 'note', 'signal_info', 'signaltext');
+  const signal = signalRaw ? String(signalRaw).replace(/\r\n/g, '\n').trim().slice(0, SIGNAL_MAX) || null : null;
+  return { name, domain, linkedinUrl, signal };
 }
 
 function createCompaniesService({ db, linkup, listAccounts, log = console.log }) {
@@ -139,6 +143,7 @@ function createCompaniesService({ db, linkup, listAccounts, log = console.log })
          ORDER BY id DESC LIMIT 1`, [input.linkedinUrl, input.domain, input.name]);
       if (recent) {
         await db.run('UPDATE company_lookups SET received_count = received_count + 1, last_received_at = now() WHERE id = $1', [recent.id]);
+        await addSignal(recent.id, input.signal, { source, receivedBy });
         return { ...(await get(recent.id)), reused: true };
       }
     }
@@ -146,14 +151,25 @@ function createCompaniesService({ db, linkup, listAccounts, log = console.log })
       `INSERT INTO company_lookups (source, received_by, company_name, domain, linkedin_url, raw) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
       [source, receivedBy, input.name, input.domain, input.linkedinUrl, raw ? clip(JSON.stringify(raw), 4000) : null]
     );
+    await addSignal(row.id, input.signal, { source, receivedBy });
     return process(row.id);
+  }
+
+  /** Saves a signal for the company (skips an exact repeat of the latest one). */
+  async function addSignal(lookupId, text, { source = 'webhook', receivedBy = '' } = {}) {
+    if (!text) return false;
+    const last = await db.get('SELECT text FROM company_signals WHERE lookup_id = $1 ORDER BY received_at DESC, id DESC LIMIT 1', [lookupId]);
+    if (last && last.text === text) return false;
+    await db.run('INSERT INTO company_signals (lookup_id, text, source, received_by) VALUES ($1, $2, $3, $4)', [lookupId, text, source, receivedBy]);
+    return true;
   }
 
   async function get(id) {
     const lookup = await db.get('SELECT * FROM company_lookups WHERE id = $1', [id]);
     if (!lookup) return null;
     const matches = await db.all('SELECT * FROM company_lookup_matches WHERE lookup_id = $1 ORDER BY account_name, name', [id]);
-    return { lookup, matches };
+    const signals = await db.all('SELECT id, text, source, received_by, received_at FROM company_signals WHERE lookup_id = $1 ORDER BY received_at DESC, id DESC', [id]);
+    return { lookup, matches, signals };
   }
 
   async function list({ limit = 100 } = {}) {
@@ -163,6 +179,8 @@ function createCompaniesService({ db, linkup, listAccounts, log = console.log })
         (SELECT COALESCE(json_agg(p.name ORDER BY p.name), '[]'::json) FROM (
            SELECT DISTINCT ON (lower(COALESCE(m.profile_url, m.name))) m.name FROM company_lookup_matches m WHERE m.lookup_id = l.id
            ORDER BY lower(COALESCE(m.profile_url, m.name)) LIMIT 3) p) AS preview
+      ,(SELECT s.text FROM company_signals s WHERE s.lookup_id = l.id ORDER BY s.received_at DESC, s.id DESC LIMIT 1) AS latest_signal
+      ,(SELECT COUNT(*)::int FROM company_signals s WHERE s.lookup_id = l.id) AS signal_count
       FROM company_lookups l ORDER BY COALESCE(l.last_received_at, l.received_at) DESC, l.id DESC LIMIT $1`, [Math.min(Number(limit) || 100, 500)]);
   }
 
@@ -177,7 +195,7 @@ function createCompaniesService({ db, linkup, listAccounts, log = console.log })
     await db.run('DELETE FROM company_lookups WHERE id = $1', [id]);
   }
 
-  return { receive, process, get, list, processStale, remove, resolveCompany };
+  return { receive, process, get, list, processStale, remove, resolveCompany, addSignal };
 }
 
 /** Response to the webhook caller. */
@@ -189,6 +207,8 @@ function lookupResponse(r) {
     status: l.status,
     reused: !!r.reused,
     company: { name: l.resolved_name || l.company_name, domain: l.domain, linkedin_url: l.company_url || l.linkedin_url, matched_by: l.match_method },
+    signal: r.signals && r.signals.length ? r.signals[0].text : null,
+    signal_count: r.signals ? r.signals.length : 0,
     connection_count: matches.length,
     connections: matches.map((m) => ({
       name: m.name, headline: m.headline, location: m.location, profile_url: m.profile_url,

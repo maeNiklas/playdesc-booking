@@ -173,7 +173,9 @@ test('Company matching: inbound webhook requires a token and responds with conta
     assert.equal((await call('/api/inbound/company', { body: { company_name: 'Acme' } })).status, 401);
     assert.equal((await call('/api/inbound/company?token=wrong', { body: { company_name: 'Acme' } })).status, 401);
     assert.equal((await call(`/api/inbound/company?token=${token}`, { body: { foo: 1 } })).status, 400);
-    const r = await call(`/api/inbound/company?token=${token}`, { body: { company_name: 'Acme', domain: 'https://www.acme.se/om-oss' } });
+    const r = await call(`/api/inbound/company?token=${token}`, { body: { company_name: 'Acme', domain: 'https://www.acme.se/om-oss', signal: 'Just raised funding' } });
+    assert.equal(r.body.signal, 'Just raised funding');
+    assert.equal(r.body.signal_count, 1);
     assert.equal(r.status, 200);
     assert.equal(r.body.status, 'done');
     assert.equal(r.body.company.domain, 'acme.se');
