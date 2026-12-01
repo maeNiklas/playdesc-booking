@@ -56,6 +56,21 @@ Under fliken *Mallar* skapar och redigerar du mallar. Platshållare:
 Varje mall har en meddelandetext och en valfri notis till connect-förfrågan. Om en platshållare inte
 fyllts i varnar appen innan något skickas.
 
+## Version 2 (bara administratörer)
+
+Administratörer väljer efter inloggning mellan **Meeting booked** (version 1, det användarna ser) och
+**Version 2**. Allt i Version 2 kräver administratörsroll även i API:t.
+
+- **New Contacts**: tidslinje med nya kontakter på de anslutna LinkedIn-kontona och kontakternas
+  aktivitet (inlägg och delningar från flödet, samt inlägg, kommentarer och reaktioner för bevakade kontakter).
+- **Bevakade**: kontakter vars aktivitet hämtas en gång per dygn (ca 3 credits per kontakt).
+- **Företagsmatchning**: ta emot ett företag via webhook (`POST /api/inbound/company?token=…` med
+  `company_name`, `domain` och/eller `linkedin_url`). Appen tar fram företagets LinkedIn-sida (verifierad mot
+  domänen när det går) och söker förstagradskontakter som jobbar där för varje anslutet konto. Svaret
+  innehåller kontakterna direkt, och allt sparas i appen. Adressen med nyckel finns på sidan.
+- **LinkedIn Setup**: vilka konton som är kopplade till LinkupAPI.
+- **Webhooks**: nya kontakter skickas som signerad JSON till valfria adresser.
+
 ## Driftsättning: Vercel + Supabase
 
 1. **Supabase**: skapa ett projekt på [supabase.com](https://supabase.com). Gå till *Connect* (eller

@@ -7,6 +7,7 @@ const { createOutreachService } = require('./outreach');
 const { createConnectionsService } = require('./connections');
 const { createOutgoingService } = require('./outgoing');
 const { createActivitiesService } = require('./activities');
+const { createCompaniesService } = require('./companies');
 
 /** Tolkar APP_USERS, t.ex. "Niklas:hemligt;Lisa:annat". */
 function parseUsers(value) {
@@ -58,7 +59,7 @@ function createUnconfiguredClient(missing) {
     e.status = 503;
     throw e;
   };
-  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, getFeed: fail, getProfilePosts: fail, getProfileComments: fail, getProfileReactions: fail, searchPeople: fail, createWebhook: fail };
+  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, getFeed: fail, searchPeopleFor: fail, searchCompanies: fail, getCompany: fail, getProfilePosts: fail, getProfileComments: fail, getProfileReactions: fail, searchPeople: fail, createWebhook: fail };
 }
 
 function makeContextFactory(config) {
@@ -80,7 +81,8 @@ function makeContextFactory(config) {
             await outgoing.dispatch(ids);
           },
         });
-        return { db, linkup, outreach, connections, outgoing, activities };
+        const companies = createCompaniesService({ db, linkup, listAccounts: () => connections.linkedinAccounts() });
+        return { db, linkup, outreach, connections, outgoing, activities, companies };
       })();
       promise.catch(() => { promise = undefined; }); // nytt försök vid nästa anrop om anslutningen misslyckades
     }

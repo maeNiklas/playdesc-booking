@@ -130,6 +130,44 @@ const SCHEMA = `
     activity_count INTEGER NOT NULL DEFAULT 0
   );
 
+  -- Version 2: företagsmatchning (företag in via webhook -> vilka kontakter jobbar där)
+  CREATE TABLE IF NOT EXISTS company_lookups (
+    id SERIAL PRIMARY KEY,
+    -- webhook | manual
+    source TEXT NOT NULL DEFAULT 'webhook',
+    received_by TEXT NOT NULL DEFAULT '',
+    company_name TEXT,
+    domain TEXT,
+    linkedin_url TEXT,
+    raw TEXT,
+    -- pending | processing | done | error
+    status TEXT NOT NULL DEFAULT 'pending',
+    error TEXT,
+    company_url TEXT,
+    resolved_name TEXT,
+    -- linkedin_url | domain | name | company_name | none
+    match_method TEXT,
+    match_count INTEGER NOT NULL DEFAULT 0,
+    received_count INTEGER NOT NULL DEFAULT 1,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_received_at TIMESTAMPTZ,
+    started_at TIMESTAMPTZ,
+    processed_at TIMESTAMPTZ
+  );
+
+  CREATE TABLE IF NOT EXISTS company_lookup_matches (
+    id SERIAL PRIMARY KEY,
+    lookup_id INTEGER NOT NULL REFERENCES company_lookups(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL,
+    account_name TEXT,
+    name TEXT,
+    headline TEXT,
+    location TEXT,
+    profile_url TEXT,
+    profile_picture TEXT
+  );
+  CREATE INDEX IF NOT EXISTS company_lookup_matches_lookup ON company_lookup_matches (lookup_id);
+
   -- Version 2: utgående webhooks för nya kontakter
   CREATE TABLE IF NOT EXISTS outgoing_webhooks (
     id SERIAL PRIMARY KEY,

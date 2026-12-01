@@ -110,6 +110,7 @@ function switchV2Tab(tab) {
   if (tab === 'newcontacts') openNewContacts();
   if (tab === 'webhooks') loadWebhooks();
   if (tab === 'watched') loadWatched();
+  if (tab === 'companies') loadCompanies();
 }
 $$('[data-v2tab]').forEach((b) => b.addEventListener('click', () => switchV2Tab(b.dataset.v2tab)));
 
@@ -319,6 +320,92 @@ async function syncNewContacts({ auto = false } = {}) {
 $('#nc-sync').addEventListener('click', () => syncNewContacts());
 $('#nc-account').addEventListener('change', loadNewContacts);
 $('#nc-kind').addEventListener('change', loadNewContacts);
+
+// ---------------- Version 2: Företagsmatchning ----------------
+const fm = { open: null };
+const FM_STATUS = { done: ['Klar', 'ok'], processing: ['Söker…', 'info'], pending: ['Väntar', 'neutral'], error: ['Fel', 'bad'] };
+const FM_METHOD = { linkedin_url: 'LinkedIn-adress', domain: 'verifierad mot domänen', name: 'namnträff på LinkedIn', company_name: 'sökt på företagsnamnet', none: 'kunde inte identifieras' };
+async function loadCompanies() {
+  try {
+    const { lookups, inboundUrl } = await api('/v2/companies');
+    $('#fm-url').value = inboundUrl;
+    $('#fm-table tbody').innerHTML = lookups.map((l) => {
+      const [lbl, cls] = FM_STATUS[l.status] || [l.status, 'neutral'];
+      const name = l.resolved_name || l.company_name || l.domain || l.linkedin_url;
+      const li = l.company_url || l.linkedin_url;
+      return `<tr class="clickable ${fm.open === l.id ? 'open' : ''}" data-fm="${l.id}">
+        <td class="muted">${fmtDateTime(l.last_received_at || l.received_at)}${l.received_count > 1 ? `<div class="small">${l.received_count} gånger</div>` : ''}</td>
+        <td class="fm-company"><div class="name"><span class="sq c-teal">${esc((name || '?').slice(0, 2).toUpperCase())}</span><div><strong>${esc(name || '')}</strong>
+          <div class="muted small">${[l.domain ? esc(l.domain) : '', li ? tlLink(li, 'LinkedIn') : ''].filter(Boolean).join(' · ')}</div></div></div></td>
+        <td>${l.source === 'webhook' ? '<span class="chip neutral">Webhook</span>' : `<span class="chip neutral">Manuell</span><div class="muted small">${esc(l.received_by)}</div>`}</td>
+        <td><span class="chip ${cls}">${lbl}</span>${l.match_method && l.status === 'done' ? `<div class="muted small">${FM_METHOD[l.match_method] || ''}</div>` : ''}${l.error ? `<div class="small error">${esc(l.error)}</div>` : ''}</td>
+        <td><strong>${l.status === 'done' || l.match_count ? l.match_count : '–'}</strong></td>
+        <td><div class="actions"><button class="small" data-fmrerun="${l.id}">Sök igen</button><button class="small danger" data-fmdel="${l.id}">Ta bort</button></div></td>
+      </tr>${fm.open === l.id ? `<tr class="fm-detail"><td colspan="6" id="fm-detail-${l.id}"><p class="muted small">Hämtar…</p></td></tr>` : ''}`;
+    }).join('') || '<tr><td colspan="6" class="empty-row">Inga företag mottagna ännu. Skicka ett företag till webhook-adressen eller sök manuellt.</td></tr>';
+    $$('#fm-table tr[data-fm]').forEach((tr) => tr.addEventListener('click', (e) => {
+      if (e.target.closest('button, a')) return;
+      const id = Number(tr.dataset.fm);
+      fm.open = fm.open === id ? null : id;
+      loadCompanies();
+    }));
+    $$('[data-fmrerun]').forEach((b) => b.addEventListener('click', async () => {
+      b.disabled = true; b.textContent = 'Söker…';
+      try { const r = await api(`/v2/companies/${b.dataset.fmrerun}/rerun`, { body: {} }); fm.open = r.lookup.id; toast(`${r.matches.length} kontakter hittades`); } catch (err) { toast(err.message, true); }
+      loadCompanies();
+    }));
+    $$('[data-fmdel]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Ta bort sökningen och dess resultat?')) return;
+      try { await api('/v2/companies/' + b.dataset.fmdel, { method: 'DELETE' }); } catch (err) { toast(err.message, true); }
+      loadCompanies();
+    }));
+    if (fm.open) renderCompanyDetail(fm.open);
+  } catch (err) {
+    $('#fm-table tbody').innerHTML = `<tr><td colspan="6" class="empty-row error">${esc(err.message)}</td></tr>`;
+  }
+}
+async function renderCompanyDetail(id) {
+  const cell = $(`#fm-detail-${id}`);
+  if (!cell) return;
+  try {
+    const { lookup, matches } = await api('/v2/companies/' + id);
+    if (!matches.length) {
+      cell.innerHTML = `<p class="small">${lookup.status === 'done' ? 'Ingen av de anslutna LinkedIn-kontona har någon förstagradskontakt som jobbar på företaget just nu.' : esc(lookup.error || 'Ingen träff ännu.')}</p>`;
+      return;
+    }
+    const byAccount = {};
+    for (const m of matches) (byAccount[m.account_name || m.account_id] ||= []).push(m);
+    cell.innerHTML = Object.entries(byAccount).map(([acc, people]) => `<div class="fm-acc">Kontakter till ${esc(acc)} (${people.length})</div>
+      <div class="fm-people">${people.map((m) => {
+        const [fn, ...rest] = (m.name || '?').split(' ');
+        const pic = m.profile_picture ? `<img class="tl-pic" src="${esc(m.profile_picture)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : avatar(fn, rest.join(' '));
+        return `<div class="fm-person">${pic}<div><div><strong>${tlLink(m.profile_url, esc(m.name || 'Okänd'))}</strong></div>
+          <div class="small">${esc(m.headline || '')}</div><div class="muted small">${esc(m.location || '')}</div></div></div>`;
+      }).join('')}</div>`).join('');
+  } catch (err) { cell.innerHTML = `<p class="small error">${esc(err.message)}</p>`; }
+}
+$('#fm-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const body = { company_name: fd.get('company_name'), domain: fd.get('domain'), linkedin_url: fd.get('linkedin_url'), force: fd.get('force') === 'on' };
+  const btn = $('#fm-search');
+  btn.disabled = true; btn.textContent = 'Söker…';
+  try {
+    const r = await api('/v2/companies', { body });
+    fm.open = r.lookup.id;
+    toast(r.reused ? `Sparat resultat från ${fmtDateTime(r.lookup.processed_at)}: ${r.matches.length} kontakter` : `${r.matches.length} ${r.matches.length === 1 ? 'kontakt' : 'kontakter'} hittades`);
+    e.target.reset();
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false; btn.textContent = 'Sök kontakter';
+  loadCompanies();
+});
+$('#fm-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#fm-url').value); toast('Adressen är kopierad'); } catch { $('#fm-url').select(); }
+});
+$('#fm-rotate').addEventListener('click', async () => {
+  if (!confirm('Skapa en ny webhook-adress? Den gamla slutar fungera direkt och måste bytas ut där den används.')) return;
+  try { const r = await api('/v2/companies/token', { body: {} }); $('#fm-url').value = r.inboundUrl; toast('Ny adress skapad'); } catch (err) { toast(err.message, true); }
+});
 
 // ---------------- Version 2: Bevakade kontakter ----------------
 async function loadWatched() {

@@ -8,6 +8,7 @@ const { createOutreachService } = require('../src/outreach');
 const { createConnectionsService } = require('../src/connections');
 const { createOutgoingService } = require('../src/outgoing');
 const { createActivitiesService } = require('../src/activities');
+const { createCompaniesService } = require('../src/companies');
 const { hashPassword, verifyPassword } = require('../src/users');
 
 test('lösenordshash', () => {
@@ -23,6 +24,7 @@ async function startServer() {
   const linkup = createMockClient({ log: () => {} });
   const ctx = { db, linkup, outreach: createOutreachService({ db, linkup, log: () => {} }), connections: null, outgoing: createOutgoingService({ db, allowHttp: true, log: () => {} }) };
   ctx.activities = createActivitiesService({ db, linkup, log: () => {} });
+  ctx.companies = createCompaniesService({ db, linkup, listAccounts: () => ctx.connections.linkedinAccounts(), log: () => {} });
   ctx.connections = createConnectionsService({ db, linkup, onNewContacts: async (ids) => { await ctx.activities.onNewContacts(ids); await ctx.outgoing.dispatch(ids); }, log: () => {} });
   const app = createApp({ getCtx: async () => ctx, users: [{ name: 'Niklas', password: 'adminpass' }], sessionSecret: 's', serveStatic: false });
   const server = http.createServer(app);
@@ -156,5 +158,49 @@ test('Webhooks: bara administratörer, https krävs i drift, test-anrop', async 
     assert.equal((await call('/api/v2/webhooks', { cookie: bo })).status, 403);
   } finally {
     server.close(); receiver.close();
+  }
+});
+
+test('Företagsmatchning: inkommande webhook kräver nyckel och svarar med kontakter', async () => {
+  const { server, call, login } = await startServer();
+  try {
+    const admin = await login('Niklas', 'adminpass');
+    const info = (await call('/api/v2/companies', { cookie: admin })).body;
+    const token = new URL(info.inboundUrl).searchParams.get('token');
+    assert.ok(token.length > 20);
+    assert.equal((await call('/api/inbound/company', { body: { company_name: 'Acme' } })).status, 401);
+    assert.equal((await call('/api/inbound/company?token=fel', { body: { company_name: 'Acme' } })).status, 401);
+    assert.equal((await call(`/api/inbound/company?token=${token}`, { body: { foo: 1 } })).status, 400);
+    const r = await call(`/api/inbound/company?token=${token}`, { body: { company_name: 'Acme', domain: 'https://www.acme.se/om-oss' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.status, 'done');
+    assert.equal(r.body.company.domain, 'acme.se');
+    assert.equal(r.body.company.linkedin_url, 'https://www.linkedin.com/company/acme');
+    assert.equal(r.body.company.matched_by, 'domain');
+    assert.equal(r.body.connection_count, 2);
+    assert.equal(r.body.connections[0].connected_to.account_id, 'mock-account');
+    // Samma företag igen inom ett dygn återanvänder resultatet
+    const again = await call(`/api/inbound/company?token=${token}`, { body: { companyName: 'Acme AB', website: 'acme.se' } });
+    assert.equal(again.body.reused, true);
+    assert.equal(again.body.lookup_id, r.body.lookup_id);
+    // Nyckel i header fungerar också
+    const viaHeader = await fetch(new URL('/api/inbound/company', info.inboundUrl), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ linkedin_url: 'linkedin.com/company/saknas' }) });
+    const vb = await viaHeader.json();
+    assert.equal(vb.company.matched_by, 'linkedin_url');
+    assert.equal(vb.connection_count, 0);
+    // Ny nyckel: den gamla slutar gälla
+    await call('/api/v2/companies/token', { cookie: admin, body: {} });
+    assert.equal((await call(`/api/inbound/company?token=${token}`, { body: { company_name: 'Acme' } })).status, 401);
+    // Lista och detaljer
+    const list = (await call('/api/v2/companies', { cookie: admin })).body.lookups;
+    assert.equal(list.length, 2);
+    const detail = (await call(`/api/v2/companies/${r.body.lookup_id}`, { cookie: admin })).body;
+    assert.equal(detail.matches.length, 2);
+    // Vanlig användare har ingen åtkomst
+    await call('/api/users', { cookie: admin, body: { name: 'Bo', password: 'boslosen1' } });
+    const bo = await login('Bo', 'boslosen1');
+    assert.equal((await call('/api/v2/companies', { cookie: bo })).status, 403);
+  } finally {
+    server.close();
   }
 });

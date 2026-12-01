@@ -56,6 +56,7 @@
         <button data-v2tab="overview" class="active"><span class="sq c-ink">Ö</span>Översikt</button>
         <button data-v2tab="newcontacts"><span class="sq c-green">NC</span>New Contacts</button>
         <button data-v2tab="watched"><span class="sq c-purple">BK</span>Bevakade</button>
+        <button data-v2tab="companies"><span class="sq c-teal">FM</span>Företagsmatchning</button>
         <div class="nav-section">Inställningar</div>
         <button data-v2tab="linkedin"><span class="sq c-blue">LI</span>LinkedIn Setup</button>
         <button data-v2tab="webhooks"><span class="sq c-orange">WH</span>Webhooks</button>
@@ -102,6 +103,65 @@
           </div>
           <div id="nc-notice" class="notice"></div>
           <div id="nc-timeline" class="timeline"></div>
+        </section>
+
+        <section id="v2tab-companies" class="v2tab" hidden>
+          <div class="page-head">
+            <h1>Företagsmatchning</h1>
+            <p class="muted">Skicka in ett företag (namn, domän och/eller LinkedIn-adress) så letar appen upp vilka som jobbar där och är förstagradskontakter till något av de anslutna LinkedIn-kontona.</p>
+          </div>
+
+          <div class="fm-grid">
+            <div class="panel">
+              <h2>Ta emot via webhook</h2>
+              <p class="small muted">Skicka ett <code>POST</code>-anrop med JSON till adressen nedan – t.ex. från Zapier, Make, n8n eller ert CRM. Svaret innehåller kontakterna direkt.</p>
+              <div class="secret-box"><input readonly id="fm-url"><button type="button" id="fm-copy">Kopiera</button></div>
+              <button type="button" id="fm-rotate" class="link small">Skapa ny adress (den gamla slutar fungera)</button>
+              <details class="fm-docs">
+                <summary class="small"><strong>Exempel</strong> på anrop och svar</summary>
+                <pre class="code">POST &lt;adressen ovan&gt;
+Content-Type: application/json
+
+{
+  "company_name": "Acme AB",
+  "domain": "acme.se",
+  "linkedin_url": "https://www.linkedin.com/company/acme"
+}</pre>
+                <p class="small">Bara ett av fälten krävs. Fältnamn som <code>companyName</code>, <code>website</code> och <code>linkedin</code> fungerar också, liksom en lista med upp till 10 företag. Nyckeln kan i stället skickas i headern <code>X-Playdesc-Token</code> eller <code>Authorization: Bearer …</code>.</p>
+                <pre class="code">{
+  "lookup_id": 12,
+  "status": "done",
+  "company": { "name": "Acme AB", "domain": "acme.se",
+               "linkedin_url": "https://www.linkedin.com/company/acme",
+               "matched_by": "domain" },
+  "connection_count": 1,
+  "connections": [
+    { "name": "Karin Ström", "headline": "Marknadschef på Acme",
+      "location": "Stockholm", "profile_url": "https://www.linkedin.com/in/…",
+      "connected_to": { "account_id": "…", "account_name": "niklas@…" } }
+  ]
+}</pre>
+                <p class="small muted">Samma företag inom ett dygn ger det sparade resultatet (<code>"reused": true</code>) utan nya sökningar.</p>
+              </details>
+            </div>
+
+            <form class="panel" id="fm-form">
+              <h2>Sök manuellt</h2>
+              <label>Företagsnamn <input name="company_name" placeholder="Acme AB"></label>
+              <label>Domän <input name="domain" placeholder="acme.se"></label>
+              <label>LinkedIn-adress (valfri) <input name="linkedin_url" placeholder="https://www.linkedin.com/company/acme"></label>
+              <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="force" style="width:auto;margin:0"> Sök igen även om företaget sökts nyligen</label>
+              <div class="row"><button class="primary" id="fm-search">Sök kontakter</button></div>
+            </form>
+          </div>
+
+          <h3>Mottagna företag</h3>
+          <div class="table-wrap">
+            <table class="grid" id="fm-table">
+              <thead><tr><th>Mottaget</th><th>Företag</th><th>Källa</th><th>Status</th><th>Kontakter</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </section>
 
         <section id="v2tab-watched" class="v2tab" hidden>

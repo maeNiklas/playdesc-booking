@@ -74,6 +74,20 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
       const data = await call('network', null, null, { account_id: forAccountId, action: 'list_connections', params: { count, offset } });
       return { connections: data.connections || [], hasMore: !!data.pagination?.has_more, total: data.total_available_results ?? null };
     },
+    /** Personsökning med valfritt konto och filter (t.ex. network: 'F', company_url). 1 credit per 10 träffar. */
+    async searchPeopleFor(forAccountId, params) {
+      const data = await call('profiles', null, null, { account_id: forAccountId, action: 'search_people', params });
+      return data.profiles || [];
+    },
+    /** Företagssök. 1 credit per 10 träffar. */
+    async searchCompanies(forAccountId, keyword, { count = 5 } = {}) {
+      const data = await call('profiles', null, null, { account_id: forAccountId, action: 'search_companies', params: { keyword, count } });
+      return data.companies || [];
+    },
+    /** Företagssida (namn, webbplats, storlek …). 1 credit. */
+    async getCompany(forAccountId, companyUrl) {
+      return call('profiles', null, null, { account_id: forAccountId, action: 'get_company', params: { company_url: companyUrl } });
+    },
     /** Kontots hemflöde. 1 credit per 10 poster. */
     async getFeed(forAccountId, { count = 30 } = {}) {
       const data = await call('content', null, null, { account_id: forAccountId, action: 'get_feed', params: { count } });
@@ -196,6 +210,25 @@ function createMockClient({ log = console.log } = {}) {
       }
       mockCalls[forAccountId] = (mockCalls[forAccountId] || 0) + 1;
       return { connections: list.slice(offset, offset + count), hasMore: offset + count < list.length, total: list.length };
+    },
+    async searchCompanies(forAccountId, keyword) {
+      const slug = String(keyword).toLowerCase().replace(/[^a-z0-9]+/g, '');
+      return [
+        { company_name: `${keyword} Group`, company_url: `https://www.linkedin.com/company/${slug}-group/` },
+        { company_name: keyword, company_url: `https://www.linkedin.com/company/${slug}/` },
+      ];
+    },
+    async getCompany(forAccountId, url) {
+      const slug = url.split('/company/')[1].replace(/\/$/, '');
+      return { name: slug, websiteUrl: slug.endsWith('-group') ? `https://${slug}.com` : `https://www.${slug}.se/` };
+    },
+    async searchPeopleFor(forAccountId, params) {
+      const company = params.company_url ? params.company_url.split('/company/')[1].replace(/\/$/, '') : params.company_name;
+      if (/saknas|ingen/i.test(company)) return [];
+      return [
+        { name: 'Karin Ström', job_title: `Marknadschef på ${company}`, connection_level: '1st degree', location: 'Stockholm', profile_url: 'https://www.linkedin.com/in/karin-strom' },
+        { name: 'Peter Wall', job_title: `CTO, ${company}`, connection_level: '1st degree', location: 'Göteborg', profile_url: 'https://www.linkedin.com/in/peter-wall' },
+      ];
     },
     async getFeed(forAccountId) {
       const now = Date.now();

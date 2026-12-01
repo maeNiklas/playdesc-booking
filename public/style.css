@@ -140,6 +140,19 @@ pre.code { background: var(--ink); color: #e5e7eb; padding: 12px 14px; border-ra
 .secret-box { display: flex; gap: 6px; align-items: center; margin: 10px 0; }
 .secret-box input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
 
+/* Företagsmatchning */
+.fm-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; align-items: start; margin-bottom: 8px; }
+@media (max-width: 900px) { .fm-grid { grid-template-columns: 1fr; } }
+.fm-docs { margin-top: 10px; }
+.fm-docs summary { cursor: pointer; }
+.fm-company a { color: inherit; }
+.fm-detail td { background: var(--sidebar); }
+.fm-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; margin: 6px 0; }
+.fm-person { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; }
+.fm-person .tl-pic { width: 36px; height: 36px; }
+.fm-acc { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 10px 0 4px; }
+tr.clickable.open td { background: #eef0f3; }
+
 /* Ramverk: sidomeny + innehåll */
 .shell { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
 .sidebar {

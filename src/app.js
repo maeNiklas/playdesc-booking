@@ -5,6 +5,7 @@ const { httpError, INVITE_NOTE_MAX } = require('./outreach');
 const { csvToContacts, normalizeLinkedinUrl } = require('./csv');
 const { verifyWebhookSignature } = require('./linkup');
 const { hashPassword, verifyPassword, validateName, validatePassword, validateRole } = require('./users');
+const { parseCompanyInput, lookupResponse } = require('./companies');
 
 /**
  * Bygger Express-appen. getCtx() ger { db, linkup, outreach } (skapas en gång per process/kall start).
@@ -74,6 +75,25 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   }));
 
   app.use(express.json({ limit: '10mb' }));
+
+  // ---------- Inkommande webhook: företag att matcha mot kontakterna ----------
+  // Skyddas av en hemlig nyckel: ?token=… , headern X-Playdesc-Token eller Authorization: Bearer …
+  const getInboundToken = async (db) => (await db.get("SELECT value FROM settings WHERE key = 'inbound_company_token'"))?.value || null;
+  app.post('/api/inbound/company', express.urlencoded({ extended: true, limit: '1mb' }), wrap(async (req, res) => {
+    const { db, companies } = await getCtx();
+    const expected = await getInboundToken(db);
+    const given = String(req.query.token || req.headers['x-playdesc-token'] || (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || '');
+    if (!expected || !given || !safeEqual(given, expected)) return res.status(401).json({ error: 'Ogiltig eller saknad nyckel (token).' });
+    const items = Array.isArray(req.body) ? req.body.slice(0, 10) : [req.body || {}];
+    const out = [];
+    for (const body of items) {
+      let input;
+      try { input = parseCompanyInput(body); } catch (err) { out.push({ error: err.message }); continue; }
+      out.push(lookupResponse(await companies.receive(input, { source: 'webhook', raw: body })));
+    }
+    if (!Array.isArray(req.body) && out[0].error) return res.status(400).json(out[0]);
+    res.json(Array.isArray(req.body) ? out : out[0]);
+  }));
 
   // ---------- Inloggning ----------
   const COOKIE = 'pd_session';
@@ -257,6 +277,51 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { activities } = await getCtx();
     await activities.setAutoWatch(!!(req.body && req.body.autoWatch));
     res.json({ autoWatch: await activities.getAutoWatch() });
+  }));
+
+  // ---------- Version 2: företagsmatchning (bara administratörer) ----------
+  const ensureInboundToken = async (db) => {
+    let token = await getInboundToken(db);
+    if (!token) {
+      token = crypto.randomBytes(24).toString('base64url');
+      await db.run("INSERT INTO settings (key, value) VALUES ('inbound_company_token', $1) ON CONFLICT (key) DO NOTHING", [token]);
+      token = await getInboundToken(db);
+    }
+    return token;
+  };
+  const origin = (req) => `${isHttps(req) ? 'https' : 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
+
+  app.get('/api/v2/companies', requireAdmin, wrap(async (req, res) => {
+    const { db, companies } = await getCtx();
+    await companies.processStale().catch((err) => console.error('Företagsmatchning:', err));
+    const token = await ensureInboundToken(db);
+    res.json({ lookups: await companies.list(), inboundUrl: `${origin(req)}/api/inbound/company?token=${token}` });
+  }));
+  app.get('/api/v2/companies/:id', requireAdmin, wrap(async (req, res) => {
+    const { companies } = await getCtx();
+    const r = await companies.get(toId(req.params.id));
+    if (!r) throw httpError(404, 'Sökningen finns inte.');
+    res.json(r);
+  }));
+  app.post('/api/v2/companies', requireAdmin, wrap(async (req, res) => {
+    const { companies } = await getCtx();
+    const input = parseCompanyInput(req.body || {});
+    res.json(await companies.receive(input, { source: 'manual', receivedBy: req.user, force: !!(req.body && req.body.force) }));
+  }));
+  app.post('/api/v2/companies/:id/rerun', requireAdmin, wrap(async (req, res) => {
+    const { companies } = await getCtx();
+    res.json(await companies.process(toId(req.params.id)));
+  }));
+  app.delete('/api/v2/companies/:id', requireAdmin, wrap(async (req, res) => {
+    const { companies } = await getCtx();
+    await companies.remove(toId(req.params.id));
+    res.json({ ok: true });
+  }));
+  app.post('/api/v2/companies/token', requireAdmin, wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const token = crypto.randomBytes(24).toString('base64url');
+    await db.run("INSERT INTO settings (key, value) VALUES ('inbound_company_token', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", [token]);
+    res.json({ inboundUrl: `${origin(req)}/api/inbound/company?token=${token}` });
   }));
 
   // ---------- Version 2: utgående webhooks (bara administratörer) ----------
