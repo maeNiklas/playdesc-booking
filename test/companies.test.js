@@ -109,3 +109,14 @@ test('exact name match takes precedence over simplified', async () => {
   const r = await svc.receive({ name: 'Acme AB', domain: null, linkedinUrl: null });
   assert.equal(r.lookup.company_url, 'https://www.linkedin.com/company/acme');
 });
+
+test('list shows unique people and a name preview', async () => {
+  const db = await openDb();
+  const linkup = fakeLinkup({ people: { a1: ['anna', 'bo'], a2: ['anna', 'cia', 'dan'] } });
+  const svc = createCompaniesService({ db, linkup, listAccounts: accounts('a1', 'a2'), log: () => {} });
+  await svc.receive({ name: null, domain: null, linkedinUrl: 'https://www.linkedin.com/company/acme' });
+  const [row] = await svc.list();
+  assert.equal(row.match_count, 5);
+  assert.equal(row.people_count, 4);
+  assert.deepEqual(row.preview, ['anna', 'bo', 'cia']);
+});

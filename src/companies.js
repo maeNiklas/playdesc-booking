@@ -157,7 +157,13 @@ function createCompaniesService({ db, linkup, listAccounts, log = console.log })
   }
 
   async function list({ limit = 100 } = {}) {
-    return db.all('SELECT * FROM company_lookups ORDER BY COALESCE(last_received_at, received_at) DESC, id DESC LIMIT $1', [Math.min(Number(limit) || 100, 500)]);
+    // preview: up to 3 names for the list; people_count: unique people (the same person can be a connection of several accounts)
+    return db.all(`SELECT l.*,
+        (SELECT COUNT(DISTINCT lower(COALESCE(m.profile_url, m.name)))::int FROM company_lookup_matches m WHERE m.lookup_id = l.id) AS people_count,
+        (SELECT COALESCE(json_agg(p.name ORDER BY p.name), '[]'::json) FROM (
+           SELECT DISTINCT ON (lower(COALESCE(m.profile_url, m.name))) m.name FROM company_lookup_matches m WHERE m.lookup_id = l.id
+           ORDER BY lower(COALESCE(m.profile_url, m.name)) LIMIT 3) p) AS preview
+      FROM company_lookups l ORDER BY COALESCE(l.last_received_at, l.received_at) DESC, l.id DESC LIMIT $1`, [Math.min(Number(limit) || 100, 500)]);
   }
 
   /** Re-runs lookups that got stuck (e.g. an interrupted function). */

@@ -111,6 +111,7 @@ function switchV2Tab(tab) {
   if (tab === 'webhooks') loadWebhooks();
   if (tab === 'watched') loadWatched();
   if (tab === 'companies') loadCompanies();
+  if (tab === 'settings') loadSettings();
 }
 $$('[data-v2tab]').forEach((b) => b.addEventListener('click', () => switchV2Tab(b.dataset.v2tab)));
 
@@ -327,68 +328,122 @@ $('#nc-account').addEventListener('change', loadNewContacts);
 $('#nc-kind').addEventListener('change', loadNewContacts);
 
 // ---------------- Version 2: Company match ----------------
-const fm = { open: null };
+const fm = { open: null, filter: '' };
 const FM_STATUS = { done: ['Done', 'ok'], processing: ['Searching…', 'info'], pending: ['Pending', 'neutral'], error: ['Error', 'bad'] };
-const FM_METHOD = { linkedin_url: 'LinkedIn URL', domain: 'verified against the domain', name: 'name match on LinkedIn', company_name: 'searched by company name', none: "couldn't be identified" };
+const FM_METHOD = { linkedin_url: 'Matched by LinkedIn URL', domain: 'Verified against the domain', name: 'Name match on LinkedIn', company_name: 'Searched by company name', none: "Company couldn't be identified" };
+// Without a name, use the domain or the readable part of the LinkedIn URL (".../company/acme-inc" -> "acme-inc").
+const fmName = (l) => l.resolved_name || l.company_name || l.domain
+  || ((l.company_url || l.linkedin_url || '').match(/\/(?:company|school|showcase)\/([^/?#]+)/) || [])[1] || 'Unknown company';
+
+function avatarStack(names, total) {
+  const shown = names.slice(0, 3).map((n) => { const [fn, ...rest] = String(n || '?').split(' '); return avatar(fn, rest.join(' ')); }).join('');
+  const more = total > 3 ? `<span class="avatar more">+${total - 3}</span>` : '';
+  return `<span class="avatar-stack">${shown}${more}</span>`;
+}
+
 async function loadCompanies() {
   try {
-    const { lookups, inboundUrl } = await api('/v2/companies');
-    $('#fm-url').value = inboundUrl;
-    $('#fm-table tbody').innerHTML = lookups.map((l) => {
+    const { lookups } = await api('/v2/companies');
+    fm.lookups = lookups;
+    if (fm.open && !lookups.some((l) => l.id === fm.open)) fm.open = null;
+    $('#fm-list').innerHTML = lookups.map((l) => {
       const [lbl, cls] = FM_STATUS[l.status] || [l.status, 'neutral'];
-      const name = l.resolved_name || l.company_name || l.domain || l.linkedin_url;
-      const li = l.company_url || l.linkedin_url;
-      return `<tr class="clickable ${fm.open === l.id ? 'open' : ''}" data-fm="${l.id}">
-        <td class="muted">${fmtDateTime(l.last_received_at || l.received_at)}${l.received_count > 1 ? `<div class="small">${l.received_count} times</div>` : ''}</td>
-        <td class="fm-company"><div class="name"><span class="sq c-teal">${esc((name || '?').slice(0, 2).toUpperCase())}</span><div><strong>${esc(name || '')}</strong>
-          <div class="muted small">${[l.domain ? esc(l.domain) : '', li ? tlLink(li, 'LinkedIn') : ''].filter(Boolean).join(' · ')}</div></div></div></td>
-        <td>${l.source === 'webhook' ? '<span class="chip neutral">Webhook</span>' : `<span class="chip neutral">Manual</span><div class="muted small">${esc(l.received_by)}</div>`}</td>
-        <td><span class="chip ${cls}">${lbl}</span>${l.match_method && l.status === 'done' ? `<div class="muted small">${FM_METHOD[l.match_method] || ''}</div>` : ''}${l.error ? `<div class="small error">${esc(l.error)}</div>` : ''}</td>
-        <td><strong>${l.status === 'done' || l.match_count ? l.match_count : '–'}</strong></td>
-        <td><div class="actions"><button class="small" data-fmrerun="${l.id}">Search again</button><button class="small danger" data-fmdel="${l.id}">Delete</button></div></td>
-      </tr>${fm.open === l.id ? `<tr class="fm-detail"><td colspan="6" id="fm-detail-${l.id}"><p class="muted small">Loading…</p></td></tr>` : ''}`;
-    }).join('') || '<tr><td colspan="6" class="empty-row">No companies received yet. Send a company to the webhook URL or search manually.</td></tr>';
-    $$('#fm-table tr[data-fm]').forEach((tr) => tr.addEventListener('click', (e) => {
-      if (e.target.closest('button, a')) return;
-      const id = Number(tr.dataset.fm);
-      fm.open = fm.open === id ? null : id;
-      loadCompanies();
-    }));
-    $$('[data-fmrerun]').forEach((b) => b.addEventListener('click', async () => {
-      b.disabled = true; b.textContent = 'Searching…';
-      try { const r = await api(`/v2/companies/${b.dataset.fmrerun}/rerun`, { body: {} }); fm.open = r.lookup.id; toast(`${r.matches.length} ${r.matches.length === 1 ? 'contact' : 'contacts'} found`); } catch (err) { toast(err.message, true); }
-      loadCompanies();
-    }));
-    $$('[data-fmdel]').forEach((b) => b.addEventListener('click', async () => {
-      if (!confirm('Delete the search and its results?')) return;
-      try { await api('/v2/companies/' + b.dataset.fmdel, { method: 'DELETE' }); } catch (err) { toast(err.message, true); }
-      loadCompanies();
-    }));
+      const name = fmName(l);
+      const people = l.people_count ?? l.match_count;
+      const right = l.status === 'done'
+        ? (people ? `${avatarStack(l.preview || [], people)}<span class="fm-count">${people}</span>` : '<span class="muted small">No connections</span>')
+        : `<span class="chip ${cls}">${lbl}</span>`;
+      return `<button type="button" class="fm-item ${fm.open === l.id ? 'active' : ''}" data-fm="${l.id}">
+        <span class="sq c-teal">${esc(name.slice(0, 2).toUpperCase())}</span>
+        <span class="fm-item-body">
+          <span class="fm-item-name">${esc(name)}</span>
+          <span class="fm-item-meta">${[l.domain ? esc(l.domain) : '', fmtDateTime(l.last_received_at || l.received_at), l.source === 'webhook' ? 'Webhook' : 'Manual'].filter(Boolean).join(' · ')}</span>
+        </span>
+        <span class="fm-item-right">${right}</span>
+      </button>`;
+    }).join('') || '<div class="tl-empty">No companies received yet. Send one to the webhook URL (see Settings) or search above.</div>';
+    $$('#fm-list [data-fm]').forEach((b) => b.addEventListener('click', () => { fm.open = Number(b.dataset.fm); fm.filter = ''; loadCompanies(); }));
+    if (!fm.open && lookups.length && window.innerWidth > 900) fm.open = lookups[0].id, $(`#fm-list [data-fm="${fm.open}"]`)?.classList.add('active');
     if (fm.open) renderCompanyDetail(fm.open);
+    else $('#fm-panel').innerHTML = '<p class="muted empty">Select a company to see who you know there.</p>';
   } catch (err) {
-    $('#fm-table tbody').innerHTML = `<tr><td colspan="6" class="empty-row error">${esc(err.message)}</td></tr>`;
+    $('#fm-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}</div>`;
   }
 }
+
 async function renderCompanyDetail(id) {
-  const cell = $(`#fm-detail-${id}`);
-  if (!cell) return;
+  const panel = $('#fm-panel');
   try {
-    const { lookup, matches } = await api('/v2/companies/' + id);
-    if (!matches.length) {
-      cell.innerHTML = `<p class="small">${lookup.status === 'done' ? 'None of the connected LinkedIn accounts currently has a first-degree connection working at this company.' : esc(lookup.error || 'No matches yet.')}</p>`;
-      return;
+    const { lookup: l, matches } = await api('/v2/companies/' + id);
+    if (fm.open !== id) return;
+    // Samma person kan vara kontakt till flera konton: visa personen en gång med alla konton.
+    const people = new Map();
+    for (const m of matches) {
+      const key = (m.profile_url || m.name || '').toLowerCase();
+      if (!people.has(key)) people.set(key, { ...m, accounts: [] });
+      people.get(key).accounts.push(m.account_name || m.account_id);
     }
-    const byAccount = {};
-    for (const m of matches) (byAccount[m.account_name || m.account_id] ||= []).push(m);
-    cell.innerHTML = Object.entries(byAccount).map(([acc, people]) => `<div class="fm-acc">Connections of ${esc(acc)} (${people.length})</div>
-      <div class="fm-people">${people.map((m) => {
-        const [fn, ...rest] = (m.name || '?').split(' ');
-        const pic = m.profile_picture ? `<img class="tl-pic" src="${esc(m.profile_picture)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : avatar(fn, rest.join(' '));
-        return `<div class="fm-person">${pic}<div><div><strong>${tlLink(m.profile_url, esc(m.name || 'Unknown'))}</strong></div>
-          <div class="small">${esc(m.headline || '')}</div><div class="muted small">${esc(m.location || '')}</div></div></div>`;
-      }).join('')}</div>`).join('');
-  } catch (err) { cell.innerHTML = `<p class="small error">${esc(err.message)}</p>`; }
+    const list = [...people.values()].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const accounts = new Set(matches.map((m) => m.account_id));
+    const li = l.company_url || l.linkedin_url;
+    const [lbl, cls] = FM_STATUS[l.status] || [l.status, 'neutral'];
+    const q = fm.filter.toLowerCase();
+    const shown = q ? list.filter((p) => `${p.name} ${p.headline} ${p.location}`.toLowerCase().includes(q)) : list;
+    panel.innerHTML = `
+      <div class="fm-head">
+        <span class="sq c-teal big">${esc(fmName(l).slice(0, 2).toUpperCase())}</span>
+        <div class="fm-head-body">
+          <h2>${esc(fmName(l))}</h2>
+          <div class="muted small">${[l.domain ? esc(l.domain) : '', li ? tlLink(li, 'LinkedIn page') : ''].filter(Boolean).join(' · ')}</div>
+          <div class="fm-tags">
+            <span class="chip ${cls}">${lbl}</span>
+            ${l.match_method && l.status === 'done' ? `<span class="chip neutral">${FM_METHOD[l.match_method] || l.match_method}</span>` : ''}
+            <span class="chip neutral">${l.source === 'webhook' ? 'Webhook' : 'Manual · ' + esc(l.received_by)}</span>
+            ${l.received_count > 1 ? `<span class="chip neutral">Received ${l.received_count} times</span>` : ''}
+          </div>
+        </div>
+      </div>
+      ${l.error ? `<div class="notice small"><span class="chip bad">Error</span> ${esc(l.error)}</div>` : ''}
+      <div class="fm-summary">
+        <div><strong>${list.length}</strong><span>${list.length === 1 ? 'person' : 'people'} you know</span></div>
+        <div><strong>${accounts.size}</strong><span>${accounts.size === 1 ? 'account' : 'accounts'} connected</span></div>
+        <div><strong>${l.processed_at ? fmtDateTime(l.processed_at) : '–'}</strong><span>last searched</span></div>
+      </div>
+      ${list.length > 6 ? `<input type="search" id="fm-filter" class="fm-filter" placeholder="Filter people…" value="${esc(fm.filter)}">` : ''}
+      <ul class="fm-people-list">${shown.map((p) => {
+        const [fn, ...rest] = (p.name || '?').split(' ');
+        const pic = p.profile_picture ? `<img class="tl-pic" src="${esc(p.profile_picture)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'tl-pic'}))">` : avatar(fn, rest.join(' '), 'lg');
+        return `<li>
+          ${pic}
+          <div class="fm-p-body">
+            <div class="fm-p-name">${tlLink(p.profile_url, esc(p.name || 'Unknown'))}</div>
+            <div class="fm-p-title">${esc(p.headline || '')}</div>
+            <div class="fm-p-meta">${p.location ? `<span>📍 ${esc(p.location)}</span>` : ''}${p.accounts.map((a) => `<span class="chip info">Connected to ${esc(a)}</span>`).join('')}</div>
+          </div>
+          ${p.profile_url ? `<a class="fm-p-open" href="${esc(p.profile_url)}" target="_blank" rel="noopener" title="Open on LinkedIn">↗</a>` : ''}
+        </li>`;
+      }).join('')}</ul>
+      ${!list.length ? `<p class="muted fm-none">${l.status === 'done' ? 'None of the connected LinkedIn accounts currently has a first-degree connection working at this company.' : l.status === 'error' ? 'The search failed – try searching again.' : 'Searching…'}</p>` : ''}
+      ${q && !shown.length ? '<p class="muted fm-none">No people match the filter.</p>' : ''}
+      <div class="fm-actions"><button type="button" id="fm-rerun">Search again</button><button type="button" id="fm-del" class="danger">Delete</button></div>`;
+    $('#fm-filter')?.addEventListener('input', (e) => {
+      fm.filter = e.target.value;
+      const pos = e.target.selectionStart;
+      renderCompanyDetail(id).then(() => { const f = $('#fm-filter'); if (f) { f.focus(); f.setSelectionRange(pos, pos); } });
+    });
+    $('#fm-rerun').addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Searching…';
+      try { const r = await api(`/v2/companies/${id}/rerun`, { body: {} }); toast(`${r.matches.length} ${r.matches.length === 1 ? 'connection' : 'connections'} found`); } catch (err) { toast(err.message, true); }
+      loadCompanies();
+    });
+    $('#fm-del').addEventListener('click', async () => {
+      if (!confirm(`Delete ${fmName(l)} and its results?`)) return;
+      try { await api('/v2/companies/' + id, { method: 'DELETE' }); fm.open = null; } catch (err) { toast(err.message, true); }
+      loadCompanies();
+    });
+  } catch (err) { panel.innerHTML = `<p class="small error">${esc(err.message)}</p>`; }
 }
+
 $('#fm-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
@@ -398,12 +453,22 @@ $('#fm-form').addEventListener('submit', async (e) => {
   try {
     const r = await api('/v2/companies', { body });
     fm.open = r.lookup.id;
-    toast(r.reused ? `Saved result from ${fmtDateTime(r.lookup.processed_at)}: ${r.matches.length} ${r.matches.length === 1 ? 'contact' : 'contacts'}` : `${r.matches.length} ${r.matches.length === 1 ? 'contact' : 'contacts'} found`);
+    const n = r.matches.length;
+    toast(r.reused ? `Saved result from ${fmtDateTime(r.lookup.processed_at)}` : `${n} ${n === 1 ? 'connection' : 'connections'} found`);
     e.target.reset();
   } catch (err) { toast(err.message, true); }
   btn.disabled = false; btn.textContent = 'Find contacts';
   loadCompanies();
 });
+$$('[data-goto-settings]').forEach((b) => b.addEventListener('click', () => switchV2Tab('settings')));
+
+// ---------------- Version 2: Settings ----------------
+async function loadSettings() {
+  try {
+    const { inboundUrl } = await api('/v2/companies');
+    $('#fm-url').value = inboundUrl;
+  } catch (err) { toast(err.message, true); }
+}
 $('#fm-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('#fm-url').value); toast('URL copied'); } catch { $('#fm-url').select(); }
 });

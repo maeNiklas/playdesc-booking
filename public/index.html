@@ -57,7 +57,8 @@
         <button data-v2tab="newcontacts"><span class="sq c-green">NC</span>New Contacts</button>
         <button data-v2tab="watched"><span class="sq c-purple">W</span>Watched</button>
         <button data-v2tab="companies"><span class="sq c-teal">CM</span>Company match</button>
-        <div class="nav-section">Settings</div>
+        <div class="nav-section">Configuration</div>
+        <button data-v2tab="settings"><span class="sq c-ink">ST</span>Settings</button>
         <button data-v2tab="linkedin"><span class="sq c-blue">LI</span>LinkedIn Setup</button>
         <button data-v2tab="webhooks"><span class="sq c-orange">WH</span>Webhooks</button>
       </nav>
@@ -106,14 +107,38 @@
         </section>
 
         <section id="v2tab-companies" class="v2tab" hidden>
-          <div class="page-head">
-            <h1>Company match</h1>
-            <p class="muted">Submit a company (name, domain and/or LinkedIn URL) and the app finds the people who work there and are first-degree connections of any of the connected LinkedIn accounts.</p>
+          <div class="page-head row-head">
+            <div>
+              <h1>Company match</h1>
+              <p class="muted">Companies received via webhook or searched manually, and which of your first-degree connections work there.</p>
+            </div>
+            <button type="button" class="link small" data-goto-settings>Webhook settings →</button>
           </div>
 
-          <div class="fm-grid">
+          <form id="fm-form" class="fm-search">
+            <input name="company_name" placeholder="Company name" aria-label="Company name">
+            <input name="domain" placeholder="Domain, e.g. acme.com" aria-label="Domain">
+            <input name="linkedin_url" placeholder="LinkedIn URL (optional)" aria-label="LinkedIn URL">
+            <label class="fm-force" title="Search again even if the company was searched in the last 24 hours"><input type="checkbox" name="force"> Fresh search</label>
+            <button class="primary" id="fm-search">Find contacts</button>
+          </form>
+
+          <div class="fm-layout">
+            <div class="fm-list" id="fm-list"></div>
+            <aside class="fm-panel panel" id="fm-panel">
+              <p class="muted empty">Select a company to see who you know there.</p>
+            </aside>
+          </div>
+        </section>
+
+        <section id="v2tab-settings" class="v2tab" hidden>
+          <div class="page-head">
+            <h1>Settings</h1>
+            <p class="muted">Configuration for Version 2.</p>
+          </div>
+          <div class="settings-stack">
             <div class="panel">
-              <h2>Receive via webhook</h2>
+              <h2>Company match webhook</h2>
               <p class="small muted">Send a <code>POST</code> request with JSON to the URL below – e.g. from Zapier, Make, n8n or your CRM. The response contains the contacts right away.</p>
               <div class="secret-box"><input readonly id="fm-url"><button type="button" id="fm-copy">Copy</button></div>
               <button type="button" id="fm-rotate" class="link small">Create new URL (the old one stops working)</button>
@@ -144,23 +169,6 @@ Content-Type: application/json
                 <p class="small muted">The same company within 24 hours returns the saved result (<code>"reused": true</code>) without new searches.</p>
               </details>
             </div>
-
-            <form class="panel" id="fm-form">
-              <h2>Search manually</h2>
-              <label>Company name <input name="company_name" placeholder="Acme Inc"></label>
-              <label>Domain <input name="domain" placeholder="acme.com"></label>
-              <label>LinkedIn URL (optional) <input name="linkedin_url" placeholder="https://www.linkedin.com/company/acme"></label>
-              <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="force" style="width:auto;margin:0"> Search again even if the company was searched recently</label>
-              <div class="row"><button class="primary" id="fm-search">Find contacts</button></div>
-            </form>
-          </div>
-
-          <h3>Received companies</h3>
-          <div class="table-wrap">
-            <table class="grid" id="fm-table">
-              <thead><tr><th>Received</th><th>Company</th><th>Source</th><th>Status</th><th>Contacts</th><th></th></tr></thead>
-              <tbody></tbody>
-            </table>
           </div>
         </section>
 
