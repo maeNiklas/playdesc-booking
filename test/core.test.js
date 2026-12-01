@@ -194,3 +194,10 @@ test('LinkupAPI-fel med CANT_RESEND_YET tolkas', async () => {
   const c = createLinkupClient({ apiKey: 'k', accountId: 'acc', fetchImpl });
   await assert.rejects(c.invite('u'), (e) => e.subCode === 'CANT_RESEND_YET' && e.status === 422);
 });
+
+test('hittar Supabase-URL även med prefix från Vercel-integrationen', () => {
+  const { findDatabaseUrl } = require('../src/config');
+  assert.equal(findDatabaseUrl({ PLAYDESC_BOOKING_POSTGRES_URL_NON_POOLING: 'b', PLAYDESC_BOOKING_POSTGRES_URL: 'a' }), 'a');
+  assert.equal(findDatabaseUrl({ POSTGRES_URL: 'p', DATABASE_URL: 'd' }), 'd');
+  assert.equal(findDatabaseUrl({}), '');
+});

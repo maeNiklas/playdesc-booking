@@ -14,6 +14,17 @@ function parseUsers(value) {
   });
 }
 
+/**
+ * Hittar databasens anslutningssträng. Vercels Supabase-integration kan lägga ett prefix på
+ * variablerna (t.ex. PLAYDESC_BOOKING_POSTGRES_URL), så alla *_POSTGRES_URL godtas.
+ */
+function findDatabaseUrl(env) {
+  if (env.DATABASE_URL) return env.DATABASE_URL;
+  if (env.POSTGRES_URL) return env.POSTGRES_URL;
+  const key = Object.keys(env).sort().find((k) => /_POSTGRES_URL$/.test(k) && env[k]);
+  return key ? env[key] : '';
+}
+
 function readConfig(env = process.env) {
   const users = parseUsers(env.APP_USERS);
   const appPassword = env.APP_PASSWORD || '';
@@ -25,18 +36,26 @@ function readConfig(env = process.env) {
     console.warn('SESSION_SECRET saknas – använder en tillfällig nyckel (alla loggas ut vid omstart).');
   }
   const mock = env.LINKUP_MOCK === '1' || env.LINKUP_MOCK === 'true';
-  const databaseUrl = env.DATABASE_URL || env.POSTGRES_URL || '';
+  const databaseUrl = findDatabaseUrl(env);
   if (env.VERCEL && !databaseUrl) throw new Error('DATABASE_URL (Supabase) måste vara satt.');
-  if (!mock && (!env.LINKUP_API_KEY || !env.LINKUP_ACCOUNT_ID)) {
-    throw new Error('LINKUP_API_KEY och LINKUP_ACCOUNT_ID måste vara satta (eller LINKUP_MOCK=1 för testläge).');
-  }
+  const missingLinkup = mock ? [] : ['LINKUP_API_KEY', 'LINKUP_ACCOUNT_ID'].filter((k) => !env[k]);
   return {
     users, appPassword, sessionSecret, mock, databaseUrl,
     cronSecret: env.CRON_SECRET || '',
     pgliteDir: env.PGLITE_DIR ?? path.join(__dirname, '..', 'data', 'pglite'),
-    apiKey: env.LINKUP_API_KEY, accountId: env.LINKUP_ACCOUNT_ID,
+    apiKey: env.LINKUP_API_KEY, accountId: env.LINKUP_ACCOUNT_ID, missingLinkup,
     inviteExpiryDays: Number(env.INVITE_EXPIRY_DAYS) || 30,
   };
+}
+
+/** LinkupAPI-nycklar saknas: appen fungerar i övrigt, men allt som rör LinkedIn ger ett tydligt fel. */
+function createUnconfiguredClient(missing) {
+  const fail = async () => {
+    const e = new Error(`LinkupAPI är inte kopplat än – lägg in ${missing.join(' och ')} i Vercel (eller LINKUP_MOCK=1 för testläge).`);
+    e.status = 503;
+    throw e;
+  };
+  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, searchPeople: fail, createWebhook: fail };
 }
 
 function makeContextFactory(config) {
@@ -45,7 +64,9 @@ function makeContextFactory(config) {
     if (!promise) {
       promise = (async () => {
         const db = await openDb({ url: config.databaseUrl, pgliteDir: config.pgliteDir });
-        const linkup = config.mock ? createMockClient() : createLinkupClient({ apiKey: config.apiKey, accountId: config.accountId });
+        const linkup = config.mock ? createMockClient()
+          : config.missingLinkup.length ? createUnconfiguredClient(config.missingLinkup)
+          : createLinkupClient({ apiKey: config.apiKey, accountId: config.accountId });
         const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays });
         return { db, linkup, outreach };
       })();
@@ -55,4 +76,4 @@ function makeContextFactory(config) {
   };
 }
 
-module.exports = { parseUsers, readConfig, makeContextFactory };
+module.exports = { parseUsers, readConfig, makeContextFactory, findDatabaseUrl };

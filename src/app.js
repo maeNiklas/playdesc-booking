@@ -39,6 +39,21 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json(r);
   }));
 
+  // ---------- Hälsokontroll (utan inloggning, visar inga hemligheter) ----------
+  app.get('/api/health', wrap(async (req, res) => {
+    const out = { database: 'ok', linkup: 'ok', webhook: false };
+    try {
+      const { db, linkup } = await getCtx();
+      await db.get('SELECT 1');
+      out.contacts = (await db.get('SELECT COUNT(*)::int AS n FROM contacts')).n;
+      out.webhook = !!(await db.get("SELECT 1 FROM settings WHERE key = 'webhook_secret'"));
+      out.linkup = linkup.mock ? 'testläge (LINKUP_MOCK=1)' : linkup.unconfigured ? `saknas: ${linkup.unconfigured.join(', ')}` : 'ok';
+    } catch (err) {
+      out.database = `fel: ${err.message}`;
+    }
+    res.status(out.database === 'ok' ? 200 : 503).json(out);
+  }));
+
   app.use(express.json({ limit: '10mb' }));
 
   // ---------- Inloggning ----------
@@ -296,10 +311,10 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    const status = err.status && err.status < 500 ? err.status : err.name === 'LinkupError' ? 502 : 500;
+    const status = err.status && (err.status < 500 || err.status === 503) ? err.status : err.name === 'LinkupError' ? 502 : 500;
     if (status >= 500) console.error(err);
     const msg = err.name === 'LinkupError' ? `LinkedIn/LinkupAPI: ${err.message}`
-      : status >= 500 ? `Något gick fel på servern${err.expose === false ? '' : `: ${err.message}`}` : err.message;
+      : status >= 500 && status !== 503 ? `Något gick fel på servern: ${err.message}` : err.message;
     res.status(status).json({ error: msg });
   });
 
