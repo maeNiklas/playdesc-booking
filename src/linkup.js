@@ -51,8 +51,29 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
     return body.data;
   }
 
+  /** GET-anrop mot LinkupAPI (t.ex. /accounts). */
+  async function get(path) {
+    const res = await fetchImpl(`${BASE_URL}${path}`, {
+      headers: { 'x-api-key': apiKey },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    let body;
+    try { body = await res.json(); } catch { throw new LinkupError(`LinkupAPI svarade ${res.status} utan JSON`, { status: res.status }); }
+    if (!res.ok || body.success === false) {
+      const err = body.error || {};
+      throw new LinkupError(err.message || `LinkupAPI-fel (${res.status})`, { status: res.status, code: err.code, subCode: err.sub_code });
+    }
+    return body.data;
+  }
+
   return {
     mock: false,
+    accountId,
+    /** Alla konton (LinkedIn, e-post, WhatsApp …) som är kopplade till API-nyckeln. Gratis anrop. */
+    async listAccounts() {
+      const data = await get('/accounts?count=500');
+      return { items: data.items || [], total: data.total ?? (data.items || []).length };
+    },
     async checkConnection(profileUrl) {
       const data = await call('network', 'check_invitation', { profile_url: profileUrl });
       return { status: mapInvitationState(data), raw: data };
@@ -133,6 +154,18 @@ function createMockClient({ log = console.log } = {}) {
     async sendMessage(url, text) {
       log(`[MOCK] Meddelande till ${url}:\n${text}`);
       return { status: 'success' };
+    },
+    accountId: 'mock-account',
+    async listAccounts() {
+      return {
+        total: 2,
+        items: [
+          { account_id: 'mock-account', platform: 'linkedin', account_name: 'niklas@exempel.se', is_active: true, status: 'connected', country: 'SE',
+            created_at: '2026-11-26T08:27:15Z', updated_at: '2026-11-26T08:28:01Z', sales_nav: { connected: false }, recruiter: { connected: false }, proxy: { mode: 'managed' } },
+          { account_id: 'mock-account-2', platform: 'linkedin', account_name: 'kollega@exempel.se', is_active: false, status: 'disconnected', country: 'SE',
+            created_at: '2026-10-01T10:00:00Z', updated_at: '2026-11-20T09:00:00Z', sales_nav: { connected: true }, recruiter: { connected: false }, proxy: { mode: 'managed' } },
+        ],
+      };
     },
     async getConversation(url) {
       if (!/connected/i.test(url) && !accepted.has(url)) return { messages: [], nextCursor: null, total: 0 };

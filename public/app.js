@@ -91,7 +91,58 @@ function showV2() {
   const [fn, ...rest] = state.me.name.split(' ');
   $('.v2-avatar').outerHTML = avatar(fn, rest.join(' '), 'sm').replace('class="avatar ', 'class="v2-avatar avatar ');
   showOnly('#v2-view');
+  let tab = 'overview';
+  try { tab = sessionStorage.getItem('pd_v2tab') || 'overview'; } catch { /* ignoreras */ }
+  switchV2Tab(tab);
 }
+
+function switchV2Tab(tab) {
+  const btn = $(`[data-v2tab="${tab}"]`) || $('[data-v2tab="overview"]');
+  tab = btn.dataset.v2tab;
+  $$('[data-v2tab]').forEach((b) => b.classList.toggle('active', b === btn));
+  $$('.v2tab').forEach((s) => (s.hidden = s.id !== 'v2tab-' + tab));
+  const sq = btn.querySelector('.sq');
+  $('#v2-crumb-sq').className = sq.className;
+  $('#v2-crumb-sq').textContent = sq.textContent;
+  $('#v2-crumb-label').textContent = btn.lastChild.textContent.trim();
+  try { sessionStorage.setItem('pd_v2tab', tab); } catch { /* ignoreras */ }
+  if (tab === 'linkedin') loadLinkedinAccounts();
+}
+$$('[data-v2tab]').forEach((b) => b.addEventListener('click', () => switchV2Tab(b.dataset.v2tab)));
+
+const LI_STATUS = {
+  connected: ['Ansluten', 'ok'],
+  checkpoint_required: ['Väntar på verifiering', 'warn'],
+  disconnected: ['Frånkopplad', 'bad'],
+};
+const PLATFORM = { linkedin: 'LinkedIn', email: 'E-post', whatsapp: 'WhatsApp', imessage: 'iMessage' };
+async function loadLinkedinAccounts() {
+  const body = $('#li-table tbody');
+  body.innerHTML = '<tr><td colspan="7" class="empty-row">Hämtar konton från LinkupAPI…</td></tr>';
+  try {
+    const { accounts, total, activeAccountId } = await api('/v2/linkedin/accounts');
+    const connected = accounts.filter((a) => a.status === 'connected').length;
+    $('#li-count').textContent = `${total} ${total === 1 ? 'konto' : 'konton'} kopplade till LinkupAPI · ${connected} anslutna`;
+    body.innerHTML = accounts.map((a) => {
+      const [lbl, cls] = LI_STATUS[a.status] || [a.status, 'neutral'];
+      const used = a.id === activeAccountId;
+      const seats = [a.salesNav && 'Sales Navigator', a.recruiter && 'Recruiter'].filter(Boolean);
+      return `<tr>
+        <td><div class="name">${avatar(a.name, '')}<div>${esc(a.name || '(namnlöst)')}${used ? ' <span class="chip info">Används av Meeting booked</span>' : ''}<div class="muted small">${esc(a.id)}</div></div></div></td>
+        <td>${esc(PLATFORM[a.platform] || a.platform)}</td>
+        <td><span class="chip ${cls}">${lbl}</span>${a.status === 'checkpoint_required' && a.checkpointType ? `<div class="muted small">via ${esc(a.checkpointType)}</div>` : ''}</td>
+        <td>${esc(a.country)}</td>
+        <td>${seats.length ? seats.map((s) => `<span class="chip neutral">${s}</span>`).join(' ') : '<span class="muted">–</span>'}</td>
+        <td class="muted">${a.createdAt ? fmtDateTime(a.createdAt) : '–'}</td>
+        <td class="muted">${a.updatedAt ? fmtDateTime(a.updatedAt) : '–'}</td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="7" class="empty-row">Inga konton är kopplade till LinkupAPI.</td></tr>';
+  } catch (err) {
+    $('#li-count').textContent = 'Konton som är kopplade till LinkupAPI.';
+    body.innerHTML = `<tr><td colspan="7" class="empty-row error">Kunde inte hämta kontona: ${esc(err.message)}</td></tr>`;
+  }
+}
+$('#li-refresh').addEventListener('click', loadLinkedinAccounts);
 $$('.choice').forEach((b) => b.addEventListener('click', () => (b.dataset.version === 'v2' ? showV2() : (setVersion('v1'), showApp()))));
 $$('[data-switch-version]').forEach((b) => b.addEventListener('click', () => {
   if (state.dirty && !confirm('Du har ett osparat meddelande. Byta version ändå?')) return;
@@ -128,7 +179,7 @@ $('#logout').addEventListener('click', async () => { await api('/logout', { body
 // ---------------- Flikar ----------------
 function switchTab(tab) {
   const btn = $(`.nav button[data-tab="${tab}"]`);
-  $$('.nav button').forEach((x) => x.classList.toggle('active', x === btn));
+  $$('.nav button[data-tab]').forEach((x) => x.classList.toggle('active', x === btn));
   $$('.tab').forEach((t) => (t.hidden = t.id !== 'tab-' + tab));
   const sq = btn.querySelector('.sq');
   $('#crumb-sq').className = sq.className;
@@ -140,7 +191,7 @@ function switchTab(tab) {
   if (tab === 'send') search();
   if (tab === 'users') loadUsers();
 }
-$$('.nav button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+$$('.nav button[data-tab]').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
 // ---------------- Sök ----------------
 let searchTimer;

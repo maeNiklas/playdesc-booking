@@ -53,7 +53,9 @@
       <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"><span class="chip-brand">Version 2</span></div>
       <nav class="nav">
         <div class="nav-section">Version 2</div>
-        <button class="active"><span class="sq c-ink">Ö</span>Översikt</button>
+        <button data-v2tab="overview" class="active"><span class="sq c-ink">Ö</span>Översikt</button>
+        <div class="nav-section">Inställningar</div>
+        <button data-v2tab="linkedin"><span class="sq c-blue">LI</span>LinkedIn Setup</button>
       </nav>
       <div class="sidebar-foot">
         <div class="me"><span class="avatar sm c-green v2-avatar"></span><span class="v2-name"></span></div>
@@ -61,8 +63,9 @@
       </div>
     </aside>
     <div class="main">
-      <header class="crumb"><span class="sq c-ink">Ö</span><span>Översikt</span></header>
+      <header class="crumb"><span class="sq c-ink" id="v2-crumb-sq">Ö</span><span id="v2-crumb-label">Översikt</span></header>
       <main class="page">
+        <section id="v2tab-overview" class="v2tab">
         <div class="page-head">
           <h1>Version 2</h1>
           <p class="muted">Här byggs nästa version av appen. Bara administratörer ser den här delen – användarna fortsätter att använda Meeting booked.</p>
@@ -73,6 +76,24 @@
           <p class="muted">Inget innehåll ännu.</p>
           <button class="primary" data-goto-v1>Gå till Meeting booked</button>
         </div>
+        </section>
+
+        <section id="v2tab-linkedin" class="v2tab" hidden>
+          <div class="page-head row-head">
+            <div>
+              <h1>LinkedIn Setup</h1>
+              <p class="muted" id="li-count">Konton som är kopplade till LinkupAPI.</p>
+            </div>
+            <button id="li-refresh">Uppdatera</button>
+          </div>
+          <div class="table-wrap">
+            <table class="grid" id="li-table">
+              <thead><tr><th>Konto</th><th>Plattform</th><th>Status</th><th>Land</th><th>Licenser</th><th>Kopplat</th><th>Senast uppdaterat</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="small muted" style="margin-top:10px">Kontot märkt <strong>Används av Meeting booked</strong> är det som skickar meddelanden och connect-förfrågningar (LINKUP_ACCOUNT_ID i Vercel).</p>
+        </section>
       </main>
     </div>
   </div>

@@ -151,6 +151,30 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ ok: true });
   }));
 
+  // ---------- Version 2: LinkedIn Setup (bara administratörer) ----------
+  app.get('/api/v2/linkedin/accounts', requireAdmin, wrap(async (req, res) => {
+    const { linkup } = await getCtx();
+    const { items, total } = await linkup.listAccounts();
+    res.json({
+      total,
+      activeAccountId: linkup.accountId || null,
+      accounts: items.map((a) => ({
+        id: a.account_id,
+        name: a.account_name || '',
+        platform: a.platform || '',
+        status: a.status || (a.is_active ? 'connected' : 'disconnected'),
+        active: !!a.is_active,
+        checkpointType: a.checkpoint_type || null,
+        country: a.country || '',
+        createdAt: a.created_at || null,
+        updatedAt: a.updated_at || null,
+        salesNav: !!a.sales_nav?.connected,
+        recruiter: !!a.recruiter?.connected,
+        proxy: a.proxy?.mode || null,
+      })),
+    });
+  }));
+
   // ---------- Användare (bara administratörer) ----------
   app.get('/api/users', requireAdmin, wrap(async (req, res) => {
     const { db } = await getCtx();

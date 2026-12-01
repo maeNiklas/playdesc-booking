@@ -220,3 +220,18 @@ test('hämtar konversation utan att markera som läst, och tom historik vid 404'
   reply = { ok: false, status: 500, body: { success: false, error: { code: 'CHANNEL_ERROR', message: 'LinkedIn nere' } } };
   await assert.rejects(c.getConversation('u'), /LinkedIn nere/);
 });
+
+test('listar kopplade konton med GET /v2/accounts', async () => {
+  const sent = [];
+  const fetchImpl = async (url, init) => {
+    sent.push({ url, method: init.method || 'GET', headers: init.headers });
+    return { ok: true, status: 200, json: async () => ({ success: true, data: { items: [{ account_id: 'a1' }], total: 1 } }) };
+  };
+  const c = createLinkupClient({ apiKey: 'k', accountId: 'acc', fetchImpl });
+  const r = await c.listAccounts();
+  assert.equal(sent[0].url, 'https://api.linkupapi.com/v2/accounts?count=500');
+  assert.equal(sent[0].method, 'GET');
+  assert.equal(sent[0].headers['x-api-key'], 'k');
+  assert.deepEqual(r, { items: [{ account_id: 'a1' }], total: 1 });
+  assert.equal(c.accountId, 'acc');
+});

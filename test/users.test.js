@@ -83,3 +83,22 @@ test('administratör lägger till användare som kan logga in, byta lösenord oc
     server.close();
   }
 });
+
+test('LinkedIn Setup: bara administratörer får lista kopplade konton', async () => {
+  const { server, call, login } = await startServer();
+  try {
+    const admin = await login('Niklas', 'adminpass');
+    const r = await call('/api/v2/linkedin/accounts', { cookie: admin });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.activeAccountId, 'mock-account');
+    assert.equal(r.body.accounts[0].id, 'mock-account');
+    assert.equal(r.body.accounts[0].status, 'connected');
+    assert.equal(r.body.accounts[1].salesNav, true);
+    await call('/api/users', { cookie: admin, body: { name: 'Bo', password: 'boslosen1' } });
+    const bo = await login('Bo', 'boslosen1');
+    assert.equal((await call('/api/v2/linkedin/accounts', { cookie: bo })).status, 403);
+    assert.equal((await call('/api/v2/linkedin/accounts')).status, 401);
+  } finally {
+    server.close();
+  }
+});

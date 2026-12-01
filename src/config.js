@@ -55,7 +55,7 @@ function createUnconfiguredClient(missing) {
     e.status = 503;
     throw e;
   };
-  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, searchPeople: fail, createWebhook: fail };
+  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, searchPeople: fail, createWebhook: fail };
 }
 
 function makeContextFactory(config) {
