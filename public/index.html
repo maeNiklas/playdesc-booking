@@ -42,12 +42,15 @@
         <div class="nav-section">Databas</div>
         <button data-tab="contacts"><span class="sq c-teal">K</span>Kontakter</button>
         <button data-tab="templates"><span class="sq c-purple">M</span>Mallar</button>
+
+        <div class="nav-section admin-only" hidden>Admin</div>
+        <button data-tab="users" class="admin-only" hidden><span class="sq c-orange">A</span>Användare</button>
       </nav>
 
       <div class="sidebar-foot">
         <span id="mock-badge" class="chip warn" hidden title="Inget skickas till LinkedIn">Testläge</span>
         <div class="me"><span class="avatar sm" id="user-avatar"></span><span id="user-name"></span></div>
-        <button id="logout" class="link small">Logga ut</button>
+        <div class="foot-links"><button id="change-password" class="link small" hidden>Byt lösenord</button><button id="logout" class="link small">Logga ut</button></div>
       </div>
     </aside>
 
@@ -129,6 +132,24 @@
             <button id="new-template" class="primary">+ Ny mall</button>
           </div>
           <div id="template-list" class="template-grid"></div>
+        </section>
+
+        <!-- Användare -->
+        <section id="tab-users" class="tab" hidden>
+          <div class="page-head row-head">
+            <div>
+              <h1>Användare</h1>
+              <p class="muted" id="users-count">Personer som kan logga in och skicka meddelanden.</p>
+            </div>
+            <button id="new-user" class="primary">+ Ny användare</button>
+          </div>
+          <div class="table-wrap">
+            <table class="grid" id="users-table">
+              <thead><tr><th>Namn</th><th>Roll</th><th>Senast inloggad</th><th>Tillagd</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="small muted" style="margin-top:10px"><strong>Användare</strong> kan importera, söka och skicka. <strong>Administratörer</strong> kan dessutom lägga till och ta bort användare. Konton märkta <em>Fast</em> ligger i Vercel (APP_USERS) och ändras där.</p>
         </section>
 
         <!-- Logg -->

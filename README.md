@@ -26,6 +26,18 @@ går via [LinkupAPI](https://linkupapi.com).
    knappen *Kolla väntande nu* under *Logg* gör samma sak direkt. Fliken *Logg* visar alla utskick, och
    där kan väntande utskick avbrytas. En förfrågan som inte accepterats inom 30 dagar markeras som utgången.
 
+### Användare
+
+Under **Användare** (syns bara för administratörer) lägger du till de som ska kunna logga in. Du anger
+namn, lösenord (minst 8 tecken, eller låt appen skapa ett) och roll:
+
+- **Användare**: kan importera, söka, skicka och redigera mallar.
+- **Administratör**: kan dessutom lägga till, ändra och ta bort användare.
+
+Var och en kan byta sitt eget lösenord via **Byt lösenord** i menyn. En borttagen användare loggas ut
+direkt. Lösenorden sparas som scrypt-hash i databasen. Kontona i `APP_USERS` är fasta
+administratörskonton som alltid fungerar, även om något gått fel med databasen. De ändras i Vercel.
+
 Personer som saknar LinkedIn-URL kan kopplas med knappen **Hitta på LinkedIn**, som söker på namn och
 företag. Det går också att klistra in URL:en.
 

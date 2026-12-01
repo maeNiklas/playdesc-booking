@@ -4,6 +4,7 @@ const path = require('node:path');
 const { httpError, INVITE_NOTE_MAX } = require('./outreach');
 const { csvToContacts, normalizeLinkedinUrl } = require('./csv');
 const { verifyWebhookSignature } = require('./linkup');
+const { hashPassword, verifyPassword, validateName, validatePassword, validateRole } = require('./users');
 
 /**
  * Bygger Express-appen. getCtx() ger { db, linkup, outreach } (skapas en gång per process/kall start).
@@ -59,8 +60,8 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   // ---------- Inloggning ----------
   const COOKIE = 'pd_session';
   const sign = (v) => crypto.createHmac('sha256', sessionSecret).update(v).digest('base64url');
-  const makeToken = (name) => {
-    const payload = Buffer.from(JSON.stringify({ name, exp: Date.now() + 14 * 86400000 })).toString('base64url');
+  const makeToken = (session) => {
+    const payload = Buffer.from(JSON.stringify({ ...session, exp: Date.now() + 14 * 86400000 })).toString('base64url');
     return `${payload}.${sign(payload)}`;
   };
   const readToken = (token) => {
@@ -81,37 +82,124 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   const isHttps = (req) => req.secure || req.headers['x-forwarded-proto'] === 'https';
   const cookieAttrs = (req) => `Path=/; HttpOnly; SameSite=Lax${isHttps(req) ? '; Secure' : ''}`;
 
-  app.post('/api/login', (req, res) => {
+  // Inloggning: först konton som lagts till i appen (tabellen users), sedan de fasta kontona i
+  // APP_USERS (eller det gemensamma APP_PASSWORD). De fasta kontona är alltid administratörer.
+  const envUser = (name) => users.find((x) => x.name.toLowerCase() === String(name).toLowerCase());
+
+  app.post('/api/login', wrap(async (req, res) => {
     const { password, name } = req.body || {};
-    let n = String(name || '').trim().slice(0, 80);
+    const n = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
     if (!n) return res.status(400).json({ error: 'Fyll i ditt namn.' });
-    if (users.length) {
-      // Namngivna användare: namnet måste finnas och lösenordet höra till just det namnet.
-      const u = users.find((x) => x.name.toLowerCase() === n.toLowerCase());
-      if (!u || !safeEqual(password, u.password)) return res.status(401).json({ error: 'Fel namn eller lösenord.' });
-      n = u.name;
-    } else if (!appPassword || !safeEqual(password, appPassword)) {
-      return res.status(401).json({ error: 'Fel lösenord.' });
+    const { db } = await getCtx();
+    let session = null;
+    const dbUser = await db.get('SELECT * FROM users WHERE lower(name) = lower($1)', [n]);
+    if (dbUser) {
+      if (verifyPassword(password, dbUser.password_hash)) {
+        session = { uid: dbUser.id, name: dbUser.name };
+        await db.run('UPDATE users SET last_login_at = now() WHERE id = $1', [dbUser.id]);
+      }
+    } else if (users.length) {
+      const u = envUser(n);
+      if (u && safeEqual(password, u.password)) session = { name: u.name };
+    } else if (appPassword && safeEqual(password, appPassword)) {
+      session = { name: n };
     }
-    res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(makeToken(n))}; Max-Age=${14 * 86400}; ${cookieAttrs(req)}`);
-    res.json({ name: n });
-  });
+    if (!session) return res.status(401).json({ error: users.length || dbUser ? 'Fel namn eller lösenord.' : 'Fel lösenord.' });
+    res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(makeToken(session))}; Max-Age=${14 * 86400}; ${cookieAttrs(req)}`);
+    res.json({ name: session.name });
+  }));
   app.post('/api/logout', (req, res) => {
     res.setHeader('Set-Cookie', `${COOKIE}=; Max-Age=0; ${cookieAttrs(req)}`);
     res.json({ ok: true });
   });
 
-  app.use('/api', (req, res, next) => {
+  app.use('/api', wrap(async (req, res, next) => {
     const s = readToken(getCookie(req));
     if (!s) return res.status(401).json({ error: 'Inte inloggad.' });
-    req.user = s.name;
+    if (s.uid) {
+      // Konto i databasen: kontrollera att det finns kvar (borttagna användare loggas ut direkt).
+      const { db } = await getCtx();
+      const u = await db.get('SELECT id, name, role FROM users WHERE id = $1', [s.uid]);
+      if (!u) return res.status(401).json({ error: 'Kontot finns inte längre.' });
+      req.account = { id: u.id, name: u.name, role: u.role, fixed: false };
+    } else {
+      if (users.length && !envUser(s.name)) return res.status(401).json({ error: 'Kontot finns inte längre.' });
+      req.account = { id: null, name: s.name, role: 'admin', fixed: true };
+    }
+    req.user = req.account.name;
     next();
-  });
+  }));
+
+  const requireAdmin = (req, res, next) => (req.account.role === 'admin' ? next() : res.status(403).json({ error: 'Bara administratörer kan hantera användare.' }));
 
   app.get('/api/me', wrap(async (req, res) => {
     const { linkup, db } = await getCtx();
     const webhook = await db.get("SELECT value, updated_at FROM settings WHERE key = 'webhook_url'");
-    res.json({ name: req.user, mock: !!linkup.mock, inviteNoteMax: INVITE_NOTE_MAX, webhook: webhook ? { url: webhook.value, since: webhook.updated_at } : null });
+    res.json({
+      name: req.user, role: req.account.role, canChangePassword: !req.account.fixed,
+      mock: !!linkup.mock, inviteNoteMax: INVITE_NOTE_MAX, webhook: webhook ? { url: webhook.value, since: webhook.updated_at } : null,
+    });
+  }));
+
+  app.post('/api/me/password', wrap(async (req, res) => {
+    if (req.account.fixed) throw httpError(400, 'Ditt konto är fast inlagt i Vercel (APP_USERS) – byt lösenordet där.');
+    const { db } = await getCtx();
+    const { current, password } = req.body || {};
+    const u = await db.get('SELECT password_hash FROM users WHERE id = $1', [req.account.id]);
+    if (!verifyPassword(current, u.password_hash)) throw httpError(400, 'Nuvarande lösenord stämmer inte.');
+    await db.run('UPDATE users SET password_hash = $1 WHERE id = $2', [hashPassword(validatePassword(password)), req.account.id]);
+    res.json({ ok: true });
+  }));
+
+  // ---------- Användare (bara administratörer) ----------
+  app.get('/api/users', requireAdmin, wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const rows = await db.all('SELECT id, name, role, created_by, created_at, last_login_at FROM users ORDER BY lower(name)');
+    res.json({ users: rows, fixed: users.map((u) => ({ name: u.name, role: 'admin' })), me: req.account });
+  }));
+
+  app.post('/api/users', requireAdmin, wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const b = req.body || {};
+    const name = validateName(b.name);
+    if (envUser(name)) throw httpError(409, `"${name}" finns redan som fast konto.`);
+    if (await db.get('SELECT 1 FROM users WHERE lower(name) = lower($1)', [name])) throw httpError(409, `Det finns redan en användare som heter "${name}".`);
+    const row = await db.get(
+      'INSERT INTO users (name, password_hash, role, created_by) VALUES ($1, $2, $3, $4) RETURNING id, name, role, created_by, created_at, last_login_at',
+      [name, hashPassword(validatePassword(b.password)), validateRole(b.role), req.user]
+    );
+    res.json({ user: row });
+  }));
+
+  app.put('/api/users/:id', requireAdmin, wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const id = toId(req.params.id);
+    const existing = await db.get('SELECT * FROM users WHERE id = $1', [id]);
+    if (!existing) throw httpError(404, 'Användaren finns inte.');
+    const b = req.body || {};
+    const name = b.name !== undefined ? validateName(b.name) : existing.name;
+    const role = b.role !== undefined ? validateRole(b.role) : existing.role;
+    if (name.toLowerCase() !== existing.name.toLowerCase()) {
+      if (envUser(name) || await db.get('SELECT 1 FROM users WHERE lower(name) = lower($1) AND id <> $2', [name, id])) {
+        throw httpError(409, `Det finns redan en användare som heter "${name}".`);
+      }
+    }
+    if (existing.role === 'admin' && role !== 'admin' && !users.length) {
+      const { n } = await db.get("SELECT COUNT(*)::int AS n FROM users WHERE role = 'admin' AND id <> $1", [id]);
+      if (!n) throw httpError(400, 'Det måste finnas minst en administratör.');
+    }
+    const hash = b.password ? hashPassword(validatePassword(b.password)) : existing.password_hash;
+    const row = await db.get('UPDATE users SET name = $1, role = $2, password_hash = $3 WHERE id = $4 RETURNING id, name, role, created_by, created_at, last_login_at',
+      [name, role, hash, id]);
+    res.json({ user: row });
+  }));
+
+  app.delete('/api/users/:id', requireAdmin, wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const id = toId(req.params.id);
+    if (req.account.id === id) throw httpError(400, 'Du kan inte ta bort ditt eget konto.');
+    await db.run('DELETE FROM users WHERE id = $1', [id]);
+    res.json({ ok: true });
   }));
 
   // ---------- Kontakter ----------

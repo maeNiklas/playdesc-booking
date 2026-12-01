@@ -1,0 +1,85 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { createApp } = require('../src/app');
+const { openDb } = require('../src/db');
+const { createMockClient } = require('../src/linkup');
+const { createOutreachService } = require('../src/outreach');
+const { hashPassword, verifyPassword } = require('../src/users');
+
+test('lösenordshash', () => {
+  const h = hashPassword('hemligt123');
+  assert.match(h, /^scrypt\$/);
+  assert.equal(verifyPassword('hemligt123', h), true);
+  assert.equal(verifyPassword('fel', h), false);
+  assert.equal(verifyPassword('x', 'skräp'), false);
+});
+
+async function startServer() {
+  const db = await openDb();
+  const linkup = createMockClient({ log: () => {} });
+  const ctx = { db, linkup, outreach: createOutreachService({ db, linkup, log: () => {} }) };
+  const app = createApp({ getCtx: async () => ctx, users: [{ name: 'Niklas', password: 'adminpass' }], sessionSecret: 's', serveStatic: false });
+  const server = http.createServer(app);
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://localhost:${server.address().port}`;
+  const call = async (path, { method, body, cookie } = {}) => {
+    const r = await fetch(base + path, {
+      method: method || (body ? 'POST' : 'GET'),
+      headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: r.status, cookie: (r.headers.get('set-cookie') || '').split(';')[0], body: await r.json() };
+  };
+  const login = async (name, password) => (await call('/api/login', { body: { name, password } })).cookie;
+  return { server, call, login };
+}
+
+test('administratör lägger till användare som kan logga in, byta lösenord och tas bort', async () => {
+  const { server, call, login } = await startServer();
+  try {
+    const admin = await login('niklas', 'adminpass');
+    assert.equal((await call('/api/me', { cookie: admin })).body.role, 'admin');
+
+    // Validering
+    assert.equal((await call('/api/users', { cookie: admin, body: { name: 'Lisa', password: 'kort' } })).status, 400);
+    assert.equal((await call('/api/users', { cookie: admin, body: { name: 'niklas', password: 'langtlosen' } })).status, 409);
+
+    const created = await call('/api/users', { cookie: admin, body: { name: 'Lisa Berg', password: 'lisalosen1', role: 'user' } });
+    assert.equal(created.status, 200);
+    assert.equal((await call('/api/users', { cookie: admin, body: { name: 'lisa  berg', password: 'annatlosen' } })).status, 409);
+
+    // Lisa loggar in (skiftlägesokänsligt namn), är vanlig användare och får inte hantera användare
+    assert.equal((await call('/api/login', { body: { name: 'Lisa Berg', password: 'fel-losen' } })).status, 401);
+    const lisa = await login('lisa berg', 'lisalosen1');
+    const me = (await call('/api/me', { cookie: lisa })).body;
+    assert.equal(me.name, 'Lisa Berg');
+    assert.equal(me.role, 'user');
+    assert.equal(me.canChangePassword, true);
+    assert.equal((await call('/api/users', { cookie: lisa })).status, 403);
+    assert.equal((await call('/api/contacts', { cookie: lisa })).status, 200);
+
+    // Byt eget lösenord
+    assert.equal((await call('/api/me/password', { cookie: lisa, body: { current: 'fel', password: 'nyttlosen1' } })).status, 400);
+    assert.equal((await call('/api/me/password', { cookie: lisa, body: { current: 'lisalosen1', password: 'nyttlosen1' } })).status, 200);
+    assert.equal((await call('/api/login', { body: { name: 'Lisa Berg', password: 'lisalosen1' } })).status, 401);
+    assert.ok(await login('Lisa Berg', 'nyttlosen1'));
+
+    // Admin gör Lisa till admin och återställer lösenordet
+    const id = created.body.user.id;
+    assert.equal((await call(`/api/users/${id}`, { method: 'PUT', cookie: admin, body: { role: 'admin', password: 'aterstalld1' } })).status, 200);
+    const lisa2 = await login('Lisa Berg', 'aterstalld1');
+    assert.equal((await call('/api/users', { cookie: lisa2 })).status, 200);
+    assert.equal((await call(`/api/users/${id}`, { method: 'DELETE', cookie: lisa2 })).status, 400); // inte sig själv
+
+    // Borttagen användare loggas ut direkt
+    assert.equal((await call(`/api/users/${id}`, { method: 'DELETE', cookie: admin })).status, 200);
+    assert.equal((await call('/api/me', { cookie: lisa2 })).status, 401);
+    assert.equal((await call('/api/login', { body: { name: 'Lisa Berg', password: 'aterstalld1' } })).status, 401);
+
+    // Fast konto kan inte byta lösenord i appen
+    assert.equal((await call('/api/me/password', { cookie: admin, body: { current: 'adminpass', password: 'nyttlosen1' } })).status, 400);
+  } finally {
+    server.close();
+  }
+});

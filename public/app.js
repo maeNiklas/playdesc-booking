@@ -71,6 +71,8 @@ async function showApp() {
   const [fn, ...rest] = state.me.name.split(' ');
   $('#user-avatar').outerHTML = avatar(fn, rest.join(' '), 'sm').replace('<span ', '<span id="user-avatar" ');
   $('#mock-badge').hidden = !state.me.mock;
+  $$('.admin-only').forEach((el) => (el.hidden = state.me.role !== 'admin'));
+  $('#change-password').hidden = !state.me.canChangePassword;
   await loadTemplates();
   switchTab('send');
 }
@@ -98,6 +100,7 @@ function switchTab(tab) {
   if (tab === 'templates') renderTemplateList();
   if (tab === 'contacts') loadContactsTable();
   if (tab === 'send') search();
+  if (tab === 'users') loadUsers();
 }
 $$('.nav button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
@@ -379,7 +382,7 @@ function contactDialog(c, title) {
       <div class="grid2">${fld('email', 'E-post', 'email')}${fld('phone', 'Telefon')}</div>
       <div class="row"><button value="ok" class="primary">Spara</button><button value="cancel" formnovalidate>Avbryt</button></div>`;
     d.onclose = () => resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData(f)) : null);
-    d.showModal();
+    d.returnValue = ''; d.showModal();
   });
 }
 async function editContact(c) {
@@ -439,6 +442,88 @@ $('#import-btn').addEventListener('click', async () => {
     $('#import-file').value = '';
   } catch (err) { toast(err.message, true); }
   btn.disabled = false;
+});
+
+// ---------------- Användare ----------------
+const ROLE_LABEL = { admin: ['Administratör', 'info'], user: ['Användare', 'neutral'] };
+async function loadUsers() {
+  const { users, fixed, me } = await api('/users');
+  const rows = [
+    ...fixed.map((u) => ({ ...u, fixed: true })),
+    ...users,
+  ];
+  $('#users-count').textContent = `${rows.length} ${rows.length === 1 ? 'person' : 'personer'} kan logga in.`;
+  $('#users-table tbody').innerHTML = rows.map((u) => {
+    const [lbl, cls] = ROLE_LABEL[u.role] || [u.role, 'neutral'];
+    const [fn, ...rest] = u.name.split(' ');
+    const isMe = u.fixed ? me.fixed && me.name === u.name : me.id === u.id;
+    return `<tr>
+      <td><div class="name">${avatar(fn, rest.join(' '))}${esc(u.name)}${isMe ? ' <span class="muted small">(du)</span>' : ''}</div></td>
+      <td><span class="chip ${cls}">${lbl}</span>${u.fixed ? ' <span class="chip neutral">Fast</span>' : ''}</td>
+      <td class="muted">${u.fixed ? '–' : u.last_login_at ? fmtDateTime(u.last_login_at) : 'Aldrig'}</td>
+      <td class="muted">${u.fixed ? 'Vercel' : `${fmtDateTime(u.created_at)}${u.created_by ? ' av ' + esc(u.created_by) : ''}`}</td>
+      <td>${u.fixed ? '' : `<div class="actions"><button data-uedit="${u.id}">Redigera</button>${isMe ? '' : `<button data-udel="${u.id}" class="danger">Ta bort</button>`}</div>`}</td>
+    </tr>`;
+  }).join('');
+  $$('[data-uedit]').forEach((b) => b.addEventListener('click', () => userDialog(users.find((u) => u.id == b.dataset.uedit))));
+  $$('[data-udel]').forEach((b) => b.addEventListener('click', async () => {
+    const u = users.find((x) => x.id == b.dataset.udel);
+    if (!confirm(`Ta bort ${u.name}? Personen loggas ut direkt och kan inte logga in igen.`)) return;
+    try { await api('/users/' + u.id, { method: 'DELETE' }); toast('Användaren är borttagen'); } catch (err) { toast(err.message, true); }
+    loadUsers();
+  }));
+}
+
+function userDialog(u) {
+  const d = $('#dialog');
+  const f = $('#dialog-form');
+  const isNew = !u;
+  u = u || { name: '', role: 'user' };
+  f.innerHTML = `<h2>${isNew ? 'Ny användare' : 'Redigera ' + esc(u.name)}</h2>
+    <label>Namn (används vid inloggning) <input name="name" required maxlength="80" value="${esc(u.name)}" autocomplete="off"></label>
+    <label>${isNew ? 'Lösenord' : 'Nytt lösenord (lämna tomt för att behålla)'}
+      <input name="password" type="text" minlength="8" ${isNew ? 'required' : ''} autocomplete="new-password" placeholder="Minst 8 tecken"></label>
+    <div class="row" style="margin-top:0"><button type="button" id="gen-pw" class="link small">Skapa ett lösenord åt mig</button></div>
+    <label>Roll <select name="role">
+      <option value="user" ${u.role === 'user' ? 'selected' : ''}>Användare – kan importera, söka och skicka</option>
+      <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Administratör – kan även hantera användare</option>
+    </select></label>
+    <p class="small muted">Ge personen namnet och lösenordet. Hen kan sedan byta lösenord själv via <em>Byt lösenord</em> i menyn.</p>
+    <div class="row"><button value="ok" class="primary">${isNew ? 'Lägg till' : 'Spara'}</button><button value="cancel" formnovalidate>Avbryt</button></div>`;
+  $('#gen-pw').addEventListener('click', () => {
+    const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const rnd = crypto.getRandomValues(new Uint32Array(12));
+    f.password.value = Array.from(rnd, (n) => chars[n % chars.length]).join('');
+  });
+  d.onclose = async () => {
+    if (d.returnValue !== 'ok') return;
+    const body = Object.fromEntries(new FormData(f));
+    if (!isNew && !body.password) delete body.password;
+    try {
+      await api('/users' + (isNew ? '' : '/' + u.id), { method: isNew ? 'POST' : 'PUT', body });
+      toast(isNew ? `${body.name} kan nu logga in` : 'Sparat');
+    } catch (err) { toast(err.message, true); }
+    loadUsers();
+  };
+  d.returnValue = ''; d.showModal();
+}
+$('#new-user').addEventListener('click', () => userDialog(null));
+
+$('#change-password').addEventListener('click', () => {
+  const d = $('#dialog');
+  const f = $('#dialog-form');
+  f.innerHTML = `<h2>Byt lösenord</h2>
+    <label>Nuvarande lösenord <input name="current" type="password" required autocomplete="current-password"></label>
+    <label>Nytt lösenord <input name="password" type="password" required minlength="8" autocomplete="new-password" placeholder="Minst 8 tecken"></label>
+    <label>Upprepa nytt lösenord <input name="again" type="password" required minlength="8" autocomplete="new-password"></label>
+    <div class="row"><button value="ok" class="primary">Byt lösenord</button><button value="cancel" formnovalidate>Avbryt</button></div>`;
+  d.onclose = async () => {
+    if (d.returnValue !== 'ok') return;
+    const b = Object.fromEntries(new FormData(f));
+    if (b.password !== b.again) return toast('De nya lösenorden matchar inte.', true);
+    try { await api('/me/password', { body: { current: b.current, password: b.password } }); toast('Lösenordet är bytt'); } catch (err) { toast(err.message, true); }
+  };
+  d.returnValue = ''; d.showModal();
 });
 
 // ---------------- Kontakter (tabell) ----------------
@@ -502,7 +587,7 @@ function editTemplate(t) {
       await loadTemplates(); renderTemplateList(); toast('Mallen sparad');
     } catch (err) { toast(err.message, true); }
   };
-  d.showModal();
+  d.returnValue = ''; d.showModal();
 }
 $('#new-template').addEventListener('click', () => editTemplate(null));
 

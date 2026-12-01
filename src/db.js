@@ -47,6 +47,18 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS outreach_status ON outreach(status);
   CREATE INDEX IF NOT EXISTS outreach_contact ON outreach(contact_id);
 
+  CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    -- admin | user
+    role TEXT NOT NULL DEFAULT 'user',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_login_at TIMESTAMPTZ
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS users_name_lower ON users (lower(name));
+
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
