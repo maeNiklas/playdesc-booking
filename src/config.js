@@ -4,6 +4,7 @@ const path = require('node:path');
 const { openDb } = require('./db');
 const { createLinkupClient, createMockClient } = require('./linkup');
 const { createOutreachService } = require('./outreach');
+const { createConnectionsService } = require('./connections');
 
 /** Tolkar APP_USERS, t.ex. "Niklas:hemligt;Lisa:annat". */
 function parseUsers(value) {
@@ -55,7 +56,7 @@ function createUnconfiguredClient(missing) {
     e.status = 503;
     throw e;
   };
-  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, searchPeople: fail, createWebhook: fail };
+  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, searchPeople: fail, createWebhook: fail };
 }
 
 function makeContextFactory(config) {
@@ -68,7 +69,8 @@ function makeContextFactory(config) {
           : config.missingLinkup.length ? createUnconfiguredClient(config.missingLinkup)
           : createLinkupClient({ apiKey: config.apiKey, accountId: config.accountId });
         const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays });
-        return { db, linkup, outreach };
+        const connections = createConnectionsService({ db, linkup });
+        return { db, linkup, outreach, connections };
       })();
       promise.catch(() => { promise = undefined; }); // nytt försök vid nästa anrop om anslutningen misslyckades
     }

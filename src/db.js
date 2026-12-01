@@ -59,6 +59,33 @@ const SCHEMA = `
   );
   CREATE UNIQUE INDEX IF NOT EXISTS users_name_lower ON users (lower(name));
 
+  -- Version 2: kontakter som upptäckts på de kopplade LinkedIn-kontona (för tidslinjen New Contacts)
+  CREATE TABLE IF NOT EXISTS linkedin_connections (
+    id SERIAL PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    account_name TEXT NOT NULL DEFAULT '',
+    profile_url TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    job_title TEXT NOT NULL DEFAULT '',
+    profile_picture TEXT NOT NULL DEFAULT '',
+    member_urn TEXT,
+    -- true = fanns redan vid första hämtningen (utgångsläge, visas inte i tidslinjen)
+    baseline BOOLEAN NOT NULL DEFAULT false,
+    -- sync | webhook
+    source TEXT NOT NULL DEFAULT 'sync',
+    detected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (account_id, profile_url)
+  );
+  CREATE INDEX IF NOT EXISTS linkedin_connections_timeline ON linkedin_connections (baseline, detected_at DESC);
+
+  CREATE TABLE IF NOT EXISTS linkedin_sync (
+    account_id TEXT PRIMARY KEY,
+    account_name TEXT NOT NULL DEFAULT '',
+    baseline_at TIMESTAMPTZ,
+    last_sync_at TIMESTAMPTZ,
+    last_error TEXT
+  );
+
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,

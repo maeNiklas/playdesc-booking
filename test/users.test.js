@@ -5,6 +5,7 @@ const { createApp } = require('../src/app');
 const { openDb } = require('../src/db');
 const { createMockClient } = require('../src/linkup');
 const { createOutreachService } = require('../src/outreach');
+const { createConnectionsService } = require('../src/connections');
 const { hashPassword, verifyPassword } = require('../src/users');
 
 test('lösenordshash', () => {
@@ -18,7 +19,7 @@ test('lösenordshash', () => {
 async function startServer() {
   const db = await openDb();
   const linkup = createMockClient({ log: () => {} });
-  const ctx = { db, linkup, outreach: createOutreachService({ db, linkup, log: () => {} }) };
+  const ctx = { db, linkup, outreach: createOutreachService({ db, linkup, log: () => {} }), connections: createConnectionsService({ db, linkup, log: () => {} }) };
   const app = createApp({ getCtx: async () => ctx, users: [{ name: 'Niklas', password: 'adminpass' }], sessionSecret: 's', serveStatic: false });
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, r));
@@ -98,6 +99,30 @@ test('LinkedIn Setup: bara administratörer får lista kopplade konton', async (
     const bo = await login('Bo', 'boslosen1');
     assert.equal((await call('/api/v2/linkedin/accounts', { cookie: bo })).status, 403);
     assert.equal((await call('/api/v2/linkedin/accounts')).status, 401);
+  } finally {
+    server.close();
+  }
+});
+
+test('New Contacts: bara administratörer, och sync + tidslinje via API:t', async () => {
+  const { server, call, login } = await startServer();
+  try {
+    const admin = await login('Niklas', 'adminpass');
+    let r = await call('/api/v2/new-contacts/sync', { cookie: admin, body: {} });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.results[0].baseline, 5); // mock-account: 5 befintliga = utgångsläge
+    assert.equal((await call('/api/v2/new-contacts', { cookie: admin })).body.items.length, 0);
+    r = await call('/api/v2/new-contacts/sync', { cookie: admin, body: {} });
+    assert.equal(r.body.results[0].added, 1);
+    const tl = (await call('/api/v2/new-contacts', { cookie: admin })).body;
+    assert.equal(tl.items.length, 1);
+    assert.equal(tl.accounts[0].new_count, 1);
+    // ifStale: hoppar över konton som nyss hämtats
+    assert.equal((await call('/api/v2/new-contacts/sync', { cookie: admin, body: { ifStale: true } })).body.results.length, 0);
+    await call('/api/users', { cookie: admin, body: { name: 'Bo', password: 'boslosen1' } });
+    const bo = await login('Bo', 'boslosen1');
+    assert.equal((await call('/api/v2/new-contacts', { cookie: bo })).status, 403);
+    assert.equal((await call('/api/v2/new-contacts/sync', { cookie: bo, body: {} })).status, 403);
   } finally {
     server.close();
   }

@@ -107,6 +107,7 @@ function switchV2Tab(tab) {
   $('#v2-crumb-label').textContent = btn.lastChild.textContent.trim();
   try { sessionStorage.setItem('pd_v2tab', tab); } catch { /* ignoreras */ }
   if (tab === 'linkedin') loadLinkedinAccounts();
+  if (tab === 'newcontacts') openNewContacts();
 }
 $$('[data-v2tab]').forEach((b) => b.addEventListener('click', () => switchV2Tab(b.dataset.v2tab)));
 
@@ -143,6 +144,92 @@ async function loadLinkedinAccounts() {
   }
 }
 $('#li-refresh').addEventListener('click', loadLinkedinAccounts);
+
+// ---------------- Version 2: New Contacts ----------------
+const nc = { syncing: false };
+async function openNewContacts() {
+  await loadNewContacts();
+  // Hämta nya automatiskt om det var mer än 10 minuter sedan (servern avgör per konto).
+  syncNewContacts({ auto: true });
+}
+async function loadNewContacts() {
+  const account = $('#nc-account').value;
+  try {
+    const { items, accounts } = await api('/v2/new-contacts' + (account ? `?account=${encodeURIComponent(account)}` : ''));
+    nc.accounts = accounts;
+    renderNcAccounts(accounts);
+    renderTimeline(items, accounts);
+  } catch (err) {
+    $('#nc-timeline').innerHTML = `<div class="tl-empty error">Kunde inte hämta tidslinjen: ${esc(err.message)}</div>`;
+  }
+}
+function renderNcAccounts(accounts) {
+  const sel = $('#nc-account');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">Alla konton</option>' + accounts.map((a) => `<option value="${esc(a.account_id)}">${esc(a.account_name || a.account_id)}</option>`).join('');
+  sel.value = accounts.some((a) => a.account_id === cur) ? cur : '';
+  const last = accounts.map((a) => a.last_sync_at).filter(Boolean).sort().pop();
+  const total = accounts.reduce((n, a) => n + a.new_count, 0);
+  $('#nc-sub').textContent = accounts.length
+    ? `${total} ${total === 1 ? 'ny kontakt' : 'nya kontakter'} på ${accounts.length} ${accounts.length === 1 ? 'konto' : 'konton'}${last ? ` · senast kontrollerat ${fmtDateTime(last)}` : ''}`
+    : 'Nya kontakter på de kopplade LinkedIn-kontona.';
+  const errors = accounts.filter((a) => a.last_error);
+  const fresh = accounts.filter((a) => a.baseline_at && !a.new_count && Date.now() - toDate(a.baseline_at) < 86400e3);
+  $('#nc-notice').innerHTML = [
+    ...errors.map((a) => `<div><span class="chip bad">Fel</span> ${esc(a.account_name || a.account_id)}: ${esc(a.last_error)}</div>`),
+    fresh.length ? `<div>Utgångsläget är sparat för ${fresh.map((a) => esc(a.account_name || a.account_id)).join(', ')} (${fresh.reduce((n, a) => n + a.baseline_count, 0)} befintliga kontakter). Kontakter som tillkommer härefter visas i tidslinjen.</div>` : '',
+  ].join('');
+}
+function renderTimeline(items, accounts) {
+  const box = $('#nc-timeline');
+  if (!items.length) {
+    box.innerHTML = `<div class="tl-empty">${accounts.length ? 'Inga nya kontakter än. Nya kontakter dyker upp här när de upptäcks.' : 'Klicka på <strong>Hämta nya</strong> för att börja bevaka de kopplade LinkedIn-kontona.'}</div>`;
+    return;
+  }
+  const today = new Date().toDateString();
+  const yesterday = new Date(Date.now() - 86400e3).toDateString();
+  const groups = [];
+  for (const it of items) {
+    const d = toDate(it.detected_at);
+    const key = d.toDateString();
+    const label = key === today ? 'Idag' : key === yesterday ? 'Igår' : d.toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (!groups.length || groups.at(-1).key !== key) groups.push({ key, label, items: [] });
+    groups.at(-1).items.push(it);
+  }
+  box.innerHTML = groups.map((g) => `<div class="tl-day">${esc(g.label)}</div><div class="tl-list">${g.items.map((it) => {
+    const [fn, ...rest] = (it.name || '?').split(' ');
+    const pic = it.profile_picture ? `<img class="tl-pic" src="${esc(it.profile_picture)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'tl-pic'}))">` : avatar(fn, rest.join(' '), 'lg');
+    const url = it.profile_url.startsWith('http') ? it.profile_url : '';
+    return `<div class="tl-item ${it.source === 'webhook' ? 'webhook' : ''}">
+      ${pic}
+      <div class="tl-body">
+        <div class="tl-name">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(it.name || 'Okänd')}</a>` : esc(it.name || 'Okänd')}</div>
+        <div class="tl-title">${esc(it.job_title)}</div>
+        <div class="tl-meta"><span class="chip neutral">Ny kontakt till ${esc(it.account_name || it.account_id)}</span>${it.source === 'webhook' ? '<span class="chip ok">Accepterade förfrågan</span>' : ''}</div>
+      </div>
+      <div class="tl-time" title="Tidpunkt då kontakten upptäcktes">${toDate(it.detected_at).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })}</div>
+    </div>`;
+  }).join('')}</div>`).join('');
+}
+async function syncNewContacts({ auto = false } = {}) {
+  if (nc.syncing) return;
+  nc.syncing = true;
+  const btn = $('#nc-sync');
+  btn.disabled = true; btn.textContent = 'Hämtar…';
+  try {
+    const { results } = await api('/v2/new-contacts/sync', { body: { ifStale: auto } });
+    const added = results.reduce((n, r) => n + (r.added || 0), 0);
+    const failed = results.filter((r) => r.error);
+    if (!auto || added) toast(failed.length ? `Fel för ${failed.length} konto: ${failed[0].error}` : added ? `${added} ${added === 1 ? 'ny kontakt' : 'nya kontakter'}` : 'Inga nya kontakter', !!failed.length);
+    await loadNewContacts();
+  } catch (err) {
+    if (!auto) toast(err.message, true);
+  }
+  btn.disabled = false; btn.textContent = 'Hämta nya';
+  nc.syncing = false;
+}
+$('#nc-sync').addEventListener('click', () => syncNewContacts());
+$('#nc-account').addEventListener('change', loadNewContacts);
 $$('.choice').forEach((b) => b.addEventListener('click', () => (b.dataset.version === 'v2' ? showV2() : (setVersion('v1'), showApp()))));
 $$('[data-switch-version]').forEach((b) => b.addEventListener('click', () => {
   if (state.dirty && !confirm('Du har ett osparat meddelande. Byta version ändå?')) return;

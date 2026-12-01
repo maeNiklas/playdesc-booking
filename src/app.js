@@ -27,6 +27,11 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const ev = payload.event || {};
     if (ev.type !== 'accepted_invitation') return res.json({ ignored: ev.type || 'okänd' });
     const result = await outreach.handleAcceptedConnections(ev.new_connections || []);
+    const ctx = await getCtx();
+    if (ctx.connections && payload.account_id) {
+      try { result.timeline = await ctx.connections.recordAccepted(payload.account_id, payload.account_name, ev.new_connections || []); }
+      catch (err) { console.error('Kunde inte spara ny kontakt i tidslinjen:', err); }
+    }
     console.log(`Webhook accepted_invitation: ${result.matched} matchade, ${result.sent} skickade, ${result.errors} fel`);
     res.json(result);
   }));
@@ -36,6 +41,10 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     if (!cronSecret || req.headers.authorization !== `Bearer ${cronSecret}`) return res.status(401).json({ error: 'Obehörig' });
     const { outreach } = await getCtx();
     const r = await outreach.processWaiting();
+    const ctx = await getCtx();
+    if (ctx.connections) {
+      try { r.newContacts = await ctx.connections.syncAll(); } catch (err) { r.newContactsError = err.message; }
+    }
     console.log(`Schemalagd uppföljning: ${r.checked} kontrollerade, ${r.sent} skickade, ${r.expired} utgångna, ${r.errors} fel`);
     res.json(r);
   }));
@@ -173,6 +182,19 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
         proxy: a.proxy?.mode || null,
       })),
     });
+  }));
+
+  // ---------- Version 2: New Contacts (bara administratörer) ----------
+  app.get('/api/v2/new-contacts', requireAdmin, wrap(async (req, res) => {
+    const { connections } = await getCtx();
+    const accountId = req.query.account ? String(req.query.account).slice(0, 100) : undefined;
+    res.json(await connections.timeline({ accountId, limit: req.query.limit }));
+  }));
+
+  app.post('/api/v2/new-contacts/sync', requireAdmin, wrap(async (req, res) => {
+    const { connections } = await getCtx();
+    const results = await connections.syncAll({ ifStale: !!(req.body && req.body.ifStale) });
+    res.json({ results });
   }));
 
   // ---------- Användare (bara administratörer) ----------

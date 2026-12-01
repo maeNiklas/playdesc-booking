@@ -69,6 +69,11 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
   return {
     mock: false,
     accountId,
+    /** Kontakterna för ett valfritt kopplat konto, senast tillagda först. 1 credit per 50. */
+    async listConnections(forAccountId, { count = 100, offset = 0 } = {}) {
+      const data = await call('network', null, null, { account_id: forAccountId, action: 'list_connections', params: { count, offset } });
+      return { connections: data.connections || [], hasMore: !!data.pagination?.has_more, total: data.total_available_results ?? null };
+    },
     /** Alla konton (LinkedIn, e-post, WhatsApp …) som är kopplade till API-nyckeln. Gratis anrop. */
     async listAccounts() {
       const data = await get('/accounts?count=500');
@@ -133,6 +138,8 @@ function verifyWebhookSignature(secret, headers, rawBody, { maxSkewSeconds = 300
  * annars ej connectad. En skickad inbjudan "accepteras" vid nästa kontroll.
  */
 function createMockClient({ log = console.log } = {}) {
+  const mockConnections = {};
+  const mockCalls = {};
   const accepted = new Set();
   const invited = new Set();
   return {
@@ -156,6 +163,20 @@ function createMockClient({ log = console.log } = {}) {
       return { status: 'success' };
     },
     accountId: 'mock-account',
+    // Testläge: varje hämtning efter den första ger en ny påhittad kontakt överst.
+    async listConnections(forAccountId, { count = 100, offset = 0 } = {}) {
+      mockConnections[forAccountId] ||= Array.from({ length: 5 }, (_, i) => ({
+        name: `Befintlig kontakt ${i + 1}`, job_title: 'Kontakt sedan tidigare', profile_url: `https://www.linkedin.com/in/${forAccountId}-befintlig-${i + 1}/`,
+      }));
+      const list = mockConnections[forAccountId];
+      if (mockCalls[forAccountId] && offset === 0) {
+        const n = list.length + 1;
+        const names = ['Sara Lind', 'Johan Ek', 'Maja Holm', 'Erik Berg', 'Ida Strand', 'Oskar Nord'];
+        list.unshift({ name: names[n % names.length], job_title: ['VD på Nordbyte AB', 'CFO, Greenline', 'Head of Sales @ Kvadrat'][n % 3], profile_url: `https://www.linkedin.com/in/${forAccountId}-ny-${n}/` });
+      }
+      mockCalls[forAccountId] = (mockCalls[forAccountId] || 0) + 1;
+      return { connections: list.slice(offset, offset + count), hasMore: offset + count < list.length, total: list.length };
+    },
     async listAccounts() {
       return {
         total: 2,

@@ -103,6 +103,24 @@ button.block { width: 100%; padding: 9px; margin-top: 6px; }
 .v2-empty .primary { margin-top: 12px; }
 @media (max-width: 600px) { .chooser-cards { grid-template-columns: 1fr; } }
 
+/* Tidslinje (New Contacts) */
+.timeline { position: relative; }
+.tl-day { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 18px 0 8px; }
+.tl-day:first-child { margin-top: 0; }
+.tl-list { position: relative; margin-left: 10px; padding-left: 22px; border-left: 2px solid var(--border); }
+.tl-item { position: relative; display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; margin-bottom: 8px; background: #fff; border: 1px solid var(--border); border-radius: var(--radius); }
+.tl-item::before { content: ''; position: absolute; left: -30px; top: 18px; width: 12px; height: 12px; border-radius: 50%; background: var(--sky); border: 2px solid #fff; box-shadow: 0 0 0 1px var(--border); }
+.tl-item.webhook::before { background: #16a34a; }
+.tl-pic { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; background: var(--hover); }
+.tl-body { flex: 1; min-width: 0; }
+.tl-name { font-weight: 600; }
+.tl-name a { color: inherit; text-decoration: none; }
+.tl-name a:hover { text-decoration: underline; }
+.tl-title { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+.tl-meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.tl-time { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.tl-empty { text-align: center; padding: 40px 16px; color: var(--muted); border: 1px dashed var(--border-strong); border-radius: var(--radius); }
+
 /* Ramverk: sidomeny + innehåll */
 .shell { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
 .sidebar {

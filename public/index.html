@@ -54,6 +54,7 @@
       <nav class="nav">
         <div class="nav-section">Version 2</div>
         <button data-v2tab="overview" class="active"><span class="sq c-ink">Ö</span>Översikt</button>
+        <button data-v2tab="newcontacts"><span class="sq c-green">NC</span>New Contacts</button>
         <div class="nav-section">Inställningar</div>
         <button data-v2tab="linkedin"><span class="sq c-blue">LI</span>LinkedIn Setup</button>
       </nav>
@@ -76,6 +77,21 @@
           <p class="muted">Inget innehåll ännu.</p>
           <button class="primary" data-goto-v1>Gå till Meeting booked</button>
         </div>
+        </section>
+
+        <section id="v2tab-newcontacts" class="v2tab" hidden>
+          <div class="page-head row-head">
+            <div>
+              <h1>New Contacts</h1>
+              <p class="muted" id="nc-sub">Nya kontakter på de kopplade LinkedIn-kontona.</p>
+            </div>
+            <button id="nc-sync" class="primary">Hämta nya</button>
+          </div>
+          <div class="toolbar">
+            <select id="nc-account"><option value="">Alla konton</option></select>
+          </div>
+          <div id="nc-notice" class="notice"></div>
+          <div id="nc-timeline" class="timeline"></div>
         </section>
 
         <section id="v2tab-linkedin" class="v2tab" hidden>
