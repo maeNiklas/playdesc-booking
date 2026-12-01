@@ -122,15 +122,19 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { db } = await getCtx();
     const term = String(req.query.q || '').trim();
     const limit = Math.min(Number(req.query.limit) || 50, 500);
-    let rows;
-    if (term) {
-      const words = term.split(/\s+/).filter(Boolean).slice(0, 6);
-      const cond = words.map((_, i) => `(first_name || ' ' || last_name || ' ' || company || ' ' || email) ILIKE $${i + 1}`).join(' AND ');
-      rows = await db.all(`SELECT ${contactCols} FROM contacts WHERE ${cond} ORDER BY first_name, last_name LIMIT $${words.length + 1}`,
-        [...words.map((w) => `%${w.replace(/[\\%_]/g, '\\$&')}%`), limit]);
-    } else {
-      rows = await db.all(`SELECT ${contactCols} FROM contacts ORDER BY created_at DESC, id DESC LIMIT $1`, [limit]);
+    const status = String(req.query.status || '');
+    const words = term.split(/\s+/).filter(Boolean).slice(0, 6);
+    const params = words.map((w) => `%${w.replace(/[\\%_]/g, '\\$&')}%`);
+    const conds = words.map((_, i) => `(first_name || ' ' || last_name || ' ' || company || ' ' || email) ILIKE $${i + 1}`);
+    if (status === 'no_url') conds.push('linkedin_url IS NULL');
+    else if (['connected', 'pending_sent', 'pending_received', 'not_connected', 'unknown'].includes(status)) {
+      params.push(status);
+      conds.push(`linkedin_url IS NOT NULL AND connection_status = $${params.length}`);
     }
+    params.push(limit);
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const order = term ? 'first_name, last_name' : 'created_at DESC, id DESC';
+    const rows = await db.all(`SELECT ${contactCols} FROM contacts ${where} ORDER BY ${order} LIMIT $${params.length}`, params);
     const { n: total } = await db.get('SELECT COUNT(*)::int AS n FROM contacts');
     res.json({ contacts: rows, total });
   }));

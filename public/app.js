@@ -20,7 +20,15 @@ const OUTREACH_STATUS = {
   expired: ['Ej accepterad i tid', 'warn'],
   cancelled: ['Avbrutet', 'neutral'],
 };
-const statusBadge = (s) => { const st = STATUS[s] || STATUS.unknown; return `<span class="badge ${st.cls}">${st.label}</span>`; };
+const AVATAR_COLORS = ['c-red', 'c-green', 'c-blue', 'c-orange', 'c-pink', 'c-teal', 'c-purple', 'c-cyan', 'c-indigo'];
+function avatar(first, last, size = '') {
+  const name = `${first || ''} ${last || ''}`.trim();
+  const initials = (((first || '').trim()[0] || '') + ((last || '').trim()[0] || '')).toUpperCase() || '?';
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `<span class="avatar ${size} ${AVATAR_COLORS[h % AVATAR_COLORS.length]}" aria-hidden="true">${esc(initials)}</span>`;
+}
+const statusBadge = (s) => { const st = STATUS[s] || STATUS.unknown; return `<span class="chip ${st.cls}">${st.label}</span>`; };
 
 async function api(path, opts = {}) {
   const res = await fetch('/api' + path, {
@@ -60,9 +68,11 @@ async function showApp() {
   $('#login-view').hidden = true;
   $('#app-view').hidden = false;
   $('#user-name').textContent = state.me.name;
+  const [fn, ...rest] = state.me.name.split(' ');
+  $('#user-avatar').outerHTML = avatar(fn, rest.join(' '), 'sm').replace('<span ', '<span id="user-avatar" ');
   $('#mock-badge').hidden = !state.me.mock;
   await loadTemplates();
-  search();
+  switchTab('send');
 }
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -76,13 +86,20 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('click', async () => { await api('/logout', { body: {} }); showLogin(); });
 
 // ---------------- Flikar ----------------
-$$('.tabs button').forEach((b) => b.addEventListener('click', () => {
-  $$('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
-  $$('.tab').forEach((t) => (t.hidden = t.id !== 'tab-' + b.dataset.tab));
-  if (b.dataset.tab === 'log') loadLog();
-  if (b.dataset.tab === 'templates') renderTemplateList();
-  if (b.dataset.tab === 'send') search();
-}));
+function switchTab(tab) {
+  const btn = $(`.nav button[data-tab="${tab}"]`);
+  $$('.nav button').forEach((x) => x.classList.toggle('active', x === btn));
+  $$('.tab').forEach((t) => (t.hidden = t.id !== 'tab-' + tab));
+  const sq = btn.querySelector('.sq');
+  $('#crumb-sq').className = sq.className;
+  $('#crumb-sq').textContent = sq.textContent;
+  $('#crumb-label').textContent = btn.lastChild.textContent.trim();
+  if (tab === 'log') loadLog();
+  if (tab === 'templates') renderTemplateList();
+  if (tab === 'contacts') loadContactsTable();
+  if (tab === 'send') search();
+}
+$$('.nav button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
 // ---------------- Sök ----------------
 let searchTimer;
@@ -91,13 +108,14 @@ async function search() {
   const q = $('#search').value.trim();
   const { contacts, total } = await api('/contacts?q=' + encodeURIComponent(q));
   $('#search-meta').textContent = total === 0
-    ? 'Inga personer inlagda ännu – importera en ringlista under fliken Importera.'
+    ? 'Inga personer inlagda ännu – importera en ringlista under Kontakter.'
     : q ? `${contacts.length} träffar` : `Senast tillagda (av ${total} personer)`;
   $('#results').innerHTML = contacts.map((c) => `
     <li data-id="${c.id}" class="${c.id === state.selectedId ? 'selected' : ''}">
+      ${avatar(c.first_name, c.last_name)}
       <div class="who"><div><strong>${esc(c.first_name)} ${esc(c.last_name)}</strong></div>
       <div class="muted small">${esc([c.title, c.company].filter(Boolean).join(' · ')) || '&nbsp;'}</div></div>
-      ${c.linkedin_url ? statusBadge(c.connection_status) : '<span class="badge neutral">Saknar LinkedIn</span>'}
+      ${c.linkedin_url ? statusBadge(c.connection_status) : '<span class="chip neutral">Saknar LinkedIn</span>'}
     </li>`).join('');
 }
 $('#results').addEventListener('click', (e) => {
@@ -129,12 +147,12 @@ function renderDetail() {
 
   $('#detail').innerHTML = `
     <div class="person-head">
-      <div>
+      <div class="person-id">${avatar(c.first_name, c.last_name, 'lg')}<div>
         <h2>${esc(c.first_name)} ${esc(c.last_name)}</h2>
         <div class="muted">${esc([c.title, c.company].filter(Boolean).join(' · '))}</div>
         <div class="small">${c.linkedin_url ? `<a href="${esc(c.linkedin_url)}" target="_blank" rel="noopener">${esc(c.linkedin_url.replace('https://www.', ''))}</a>` : '<span class="muted">Ingen LinkedIn-profil kopplad</span>'}
         ${c.email ? ` · ${esc(c.email)}` : ''}${c.phone ? ` · ${esc(c.phone)}` : ''}</div>
-      </div>
+      </div></div>
       <div class="row" style="margin:0">
         <button id="edit-contact">Redigera</button>
         <button id="delete-contact" class="danger">Ta bort</button>
@@ -183,7 +201,7 @@ function renderDetail() {
 
     ${state.history.length ? `<div class="history"><h3>Historik</h3><ul class="small">${state.history.map((h) => {
       const [lbl, cls] = OUTREACH_STATUS[h.status] || [h.status, 'neutral'];
-      return `<li><span class="badge ${cls}">${lbl}</span> ${fmtDateTime(h.sent_at || h.created_at)} · ${esc(h.created_by)}${h.error ? ` · <span class="muted">${esc(h.error)}</span>` : ''}</li>`;
+      return `<li><span class="chip ${cls}">${lbl}</span> ${fmtDateTime(h.sent_at || h.created_at)} · ${esc(h.created_by)}${h.error ? ` · <span class="muted">${esc(h.error)}</span>` : ''}</li>`;
     }).join('')}</ul></div>` : ''}
   `;
 
@@ -260,7 +278,7 @@ function updateCounters() {
 
 async function checkStatus() {
   const label = $('#status-label');
-  if (label) label.innerHTML = '<span class="badge neutral">Kontrollerar…</span>';
+  if (label) label.innerHTML = '<span class="chip neutral">Kontrollerar…</span>';
   try {
     await api(`/contacts/${state.contact.id}/check`, { body: {} });
     const keepDirty = state.dirty;
@@ -416,10 +434,36 @@ $('#import-btn').addEventListener('click', async () => {
     if (r.unknownHeaders.length) html += `<br><span class="small muted">Ignorerade kolumner: ${esc(r.unknownHeaders.join(', '))}</span>`;
     if (r.skipped.length) html += `<br><span class="small">${r.skipped.map((s) => `Rad ${s.row}: ${esc(s.reason)}`).join('<br>')}</span>`;
     $('#import-result').innerHTML = html;
+    loadContactsTable();
     $('#import-text').value = '';
     $('#import-file').value = '';
   } catch (err) { toast(err.message, true); }
   btn.disabled = false;
+});
+
+// ---------------- Kontakter (tabell) ----------------
+let contactsTimer;
+$('#contacts-search').addEventListener('input', () => { clearTimeout(contactsTimer); contactsTimer = setTimeout(loadContactsTable, 200); });
+$('#contacts-status').addEventListener('change', loadContactsTable);
+$('#toggle-import').addEventListener('click', () => { $('#import-panel').hidden = !$('#import-panel').hidden; });
+async function loadContactsTable() {
+  const q = $('#contacts-search').value.trim();
+  const status = $('#contacts-status').value;
+  const { contacts, total } = await api(`/contacts?limit=500&q=${encodeURIComponent(q)}&status=${encodeURIComponent(status)}`);
+  $('#contacts-count').textContent = `${total} ${total === 1 ? 'kontakt' : 'kontakter'}` + (q || status ? ` · ${contacts.length} visas` : '');
+  $('#contacts-table tbody').innerHTML = contacts.map((c) => `
+    <tr class="clickable" data-id="${c.id}">
+      <td><div class="name">${avatar(c.first_name, c.last_name)}${esc(c.first_name)} ${esc(c.last_name)}</div></td>
+      <td>${esc(c.company)}</td>
+      <td>${c.linkedin_url ? statusBadge(c.connection_status) : '<span class="chip neutral">Saknar LinkedIn</span>'}</td>
+      <td class="muted">${esc(c.title)}</td>
+    </tr>`).join('') || `<tr><td colspan="4" class="empty-row">${total ? 'Inga träffar.' : 'Inga kontakter ännu – klicka på Importera ringlista.'}</td></tr>`;
+}
+$('#contacts-table').addEventListener('click', (e) => {
+  const tr = e.target.closest('tr[data-id]');
+  if (!tr) return;
+  switchTab('send');
+  selectContact(Number(tr.dataset.id));
 });
 
 // ---------------- Mallar ----------------
@@ -427,10 +471,10 @@ async function loadTemplates() { state.templates = (await api('/templates')).tem
 function renderTemplateList() {
   $('#template-list').innerHTML = state.templates.map((t) => `
     <div class="template">
-      <div class="row between"><strong>${esc(t.name)}</strong>
-        <span><button data-edit="${t.id}">Redigera</button> <button data-del="${t.id}" class="danger">Ta bort</button></span></div>
+      <div class="t-head"><span class="sq c-purple">M</span>${esc(t.name)}</div>
       <pre>${esc(t.body)}</pre>
-      ${t.invite_note ? `<div class="small" style="margin-top:.4rem"><strong>Notis till connect-förfrågan:</strong> ${esc(t.invite_note)}</div>` : ''}
+      ${t.invite_note ? `<div class="note"><strong>Notis till connect-förfrågan:</strong> ${esc(t.invite_note)}</div>` : ''}
+      <div class="actions"><button data-edit="${t.id}">Redigera</button><button data-del="${t.id}" class="danger">Ta bort</button></div>
     </div>`).join('') || '<p class="muted">Inga mallar ännu.</p>';
   $$('[data-edit]').forEach((b) => b.addEventListener('click', () => editTemplate(state.templates.find((t) => t.id == b.dataset.edit))));
   $$('[data-del]').forEach((b) => b.addEventListener('click', async () => {
@@ -466,8 +510,8 @@ $('#new-template').addEventListener('click', () => editTemplate(null));
 function renderWebhookStatus() {
   const w = state.me.webhook;
   $('#webhook-status').innerHTML = w
-    ? `<span class="badge ok">Aktiv</span> LinkedIn meddelar appen direkt när någon accepterar (sedan ${fmtDateTime(w.since)}). <button id="webhook-btn" class="link small">Koppla om</button>`
-    : `<span class="badge warn">Inte aktiverad</span> Meddelanden skickas då bara vid den dagliga kontrollen eller när du klickar på knappen. <button id="webhook-btn" class="primary small">Aktivera</button>`;
+    ? `<span class="chip ok">Aktiv</span> LinkedIn meddelar appen direkt när någon accepterar (sedan ${fmtDateTime(w.since)}). <button id="webhook-btn" class="link small">Koppla om</button>`
+    : `<span class="chip warn">Inte aktiverad</span> Meddelanden skickas då bara vid den dagliga kontrollen eller när du klickar på knappen. <button id="webhook-btn" class="primary small">Aktivera</button>`;
   $('#webhook-btn').addEventListener('click', async (e) => {
     if (w && !confirm('Registrera webhooken på nytt hos LinkupAPI?')) return;
     e.target.disabled = true;
@@ -487,13 +531,13 @@ async function loadLog() {
     const [lbl, cls] = OUTREACH_STATUS[o.status] || [o.status, 'neutral'];
     return `<tr>
       <td>${fmtDateTime(o.created_at)}</td>
-      <td><strong>${esc(o.first_name)} ${esc(o.last_name)}</strong><div class="muted small">${esc(o.company)}</div></td>
-      <td><span class="badge ${cls}">${lbl}</span>${o.sent_at ? `<div class="small muted">${fmtDateTime(o.sent_at)}</div>` : ''}${o.error ? `<div class="small muted">${esc(o.error)}</div>` : ''}</td>
+      <td><div class="name">${avatar(o.first_name, o.last_name)}<div>${esc(o.first_name)} ${esc(o.last_name)}<div class="muted small">${esc(o.company)}</div></div></div></td>
+      <td><span class="chip ${cls}">${lbl}</span>${o.sent_at ? `<div class="small muted">${fmtDateTime(o.sent_at)}</div>` : ''}${o.error ? `<div class="small muted">${esc(o.error)}</div>` : ''}</td>
       <td>${esc(o.created_by)}</td>
       <td class="msg">${esc(o.message_text.length > 160 ? o.message_text.slice(0, 160) + '…' : o.message_text)}</td>
       <td>${o.status === 'waiting_for_accept' ? `<button data-cancel="${o.id}" class="danger small">Avbryt</button>` : ''}</td>
     </tr>`;
-  }).join('') || '<tr><td colspan="6" class="muted">Inga utskick ännu.</td></tr>';
+  }).join('') || '<tr><td colspan="6" class="empty-row">Inga utskick ännu.</td></tr>';
   $$('#log-table [data-cancel]').forEach((b) => b.addEventListener('click', () => cancelOutreach(b.dataset.cancel)));
 }
 $('#process-now').addEventListener('click', async () => {
