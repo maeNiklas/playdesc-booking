@@ -16,7 +16,7 @@
   <!-- Inloggning -->
   <section id="login-view" class="login" hidden>
     <form id="login-form" class="login-card">
-      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"><span class="chip-brand">LinkedIn</span></div>
+      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"></div>
       <h1>Logga in</h1>
       <p class="muted">Skicka LinkedIn-meddelanden till personer ni bokat möten med.</p>
       <label>Namn <input name="name" autocomplete="username" required></label>
@@ -26,12 +26,63 @@
     </form>
   </section>
 
-  <!-- Appen -->
+  <!-- Val av version (bara administratörer) -->
+  <section id="chooser-view" class="chooser" hidden>
+    <div class="chooser-inner">
+      <img src="img/playdesc-logo.svg" alt="playdesc" class="logo">
+      <h1>Hej <span class="chooser-name"></span>, vad vill du öppna?</h1>
+      <div class="chooser-cards">
+        <button class="choice" data-version="v1">
+          <span class="sq c-blue big">MB</span>
+          <span class="choice-title">Meeting booked</span>
+          <span class="muted">Version 1 · LinkedIn-uppföljning av bokade möten. Det här ser användarna.</span>
+        </button>
+        <button class="choice" data-version="v2">
+          <span class="sq c-ink big">V2</span>
+          <span class="choice-title">Version 2</span>
+          <span class="muted">Nästa version av appen. Bara administratörer har tillgång.</span>
+        </button>
+      </div>
+      <button class="link small chooser-logout" data-logout>Logga ut</button>
+    </div>
+  </section>
+
+  <!-- Version 2 (bara administratörer) -->
+  <div id="v2-view" class="shell" hidden>
+    <aside class="sidebar">
+      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"><span class="chip-brand">Version 2</span></div>
+      <nav class="nav">
+        <div class="nav-section">Version 2</div>
+        <button class="active"><span class="sq c-ink">Ö</span>Översikt</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="me"><span class="avatar sm c-green v2-avatar"></span><span class="v2-name"></span></div>
+        <div class="foot-links"><button class="link small" data-switch-version>Byt version</button><button class="link small" data-logout>Logga ut</button></div>
+      </div>
+    </aside>
+    <div class="main">
+      <header class="crumb"><span class="sq c-ink">Ö</span><span>Översikt</span></header>
+      <main class="page">
+        <div class="page-head">
+          <h1>Version 2</h1>
+          <p class="muted">Här byggs nästa version av appen. Bara administratörer ser den här delen – användarna fortsätter att använda Meeting booked.</p>
+        </div>
+        <div class="panel v2-empty">
+          <span class="sq c-ink big">V2</span>
+          <h2>Under uppbyggnad</h2>
+          <p class="muted">Inget innehåll ännu.</p>
+          <button class="primary" data-goto-v1>Gå till Meeting booked</button>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Appen (Meeting booked, version 1) -->
   <div id="app-view" class="shell" hidden>
     <aside class="sidebar">
       <div class="brand">
         <img src="img/playdesc-logo.svg" alt="playdesc" class="logo">
-        <span class="chip-brand">LinkedIn</span>
+        <span class="chip-brand">Meeting booked</span>
       </div>
 
       <nav class="nav">
@@ -50,7 +101,7 @@
       <div class="sidebar-foot">
         <span id="mock-badge" class="chip warn" hidden title="Inget skickas till LinkedIn">Testläge</span>
         <div class="me"><span class="avatar sm" id="user-avatar"></span><span id="user-name"></span></div>
-        <div class="foot-links"><button id="change-password" class="link small" hidden>Byt lösenord</button><button id="logout" class="link small">Logga ut</button></div>
+        <div class="foot-links"><button id="change-password" class="link small" hidden>Byt lösenord</button><button class="link small admin-only" data-switch-version hidden>Byt version</button><button id="logout" class="link small">Logga ut</button></div>
       </div>
     </aside>
 

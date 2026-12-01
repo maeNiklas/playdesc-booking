@@ -63,10 +63,47 @@ function fmtDateTime(s) {
 }
 
 // ---------------- Inloggning ----------------
-function showLogin() { $('#app-view').hidden = true; $('#login-view').hidden = false; }
+const VIEWS = ['#login-view', '#chooser-view', '#v2-view', '#app-view'];
+function showOnly(sel) { VIEWS.forEach((v) => ($(v).hidden = v !== sel)); }
+function showLogin() { showOnly('#login-view'); }
+
+// Vald version sparas för fliken så att en omladdning inte visar valet igen.
+const VERSION_KEY = 'pd_version';
+const getVersion = () => { try { return sessionStorage.getItem(VERSION_KEY); } catch { return null; } };
+const setVersion = (v) => { try { v ? sessionStorage.setItem(VERSION_KEY, v) : sessionStorage.removeItem(VERSION_KEY); } catch { /* ignoreras */ } };
+
+/** Efter inloggning: administratörer väljer version, användare går direkt till Meeting booked. */
+function enterApp() {
+  if (state.me.role !== 'admin') return showApp();
+  const v = getVersion();
+  if (v === 'v1') return showApp();
+  if (v === 'v2') return showV2();
+  showChooser();
+}
+function showChooser() {
+  setVersion(null);
+  $('.chooser-name').textContent = state.me.name.split(' ')[0];
+  showOnly('#chooser-view');
+}
+function showV2() {
+  setVersion('v2');
+  $('.v2-name').textContent = state.me.name;
+  const [fn, ...rest] = state.me.name.split(' ');
+  $('.v2-avatar').outerHTML = avatar(fn, rest.join(' '), 'sm').replace('class="avatar ', 'class="v2-avatar avatar ');
+  showOnly('#v2-view');
+}
+$$('.choice').forEach((b) => b.addEventListener('click', () => (b.dataset.version === 'v2' ? showV2() : (setVersion('v1'), showApp()))));
+$$('[data-switch-version]').forEach((b) => b.addEventListener('click', () => {
+  if (state.dirty && !confirm('Du har ett osparat meddelande. Byta version ändå?')) return;
+  state.dirty = false;
+  showChooser();
+}));
+$('[data-goto-v1]').addEventListener('click', () => { setVersion('v1'); showApp(); });
+$$('[data-logout]').forEach((b) => b.addEventListener('click', () => $('#logout').click()));
+
 async function showApp() {
-  $('#login-view').hidden = true;
-  $('#app-view').hidden = false;
+  if (state.me.role === 'admin') setVersion('v1');
+  showOnly('#app-view');
   $('#user-name').textContent = state.me.name;
   const [fn, ...rest] = state.me.name.split(' ');
   $('#user-avatar').outerHTML = avatar(fn, rest.join(' '), 'sm').replace('<span ', '<span id="user-avatar" ');
@@ -82,10 +119,11 @@ $('#login-form').addEventListener('submit', async (e) => {
   try {
     await api('/login', { body: { name: f.get('name'), password: f.get('password') } });
     state.me = await api('/me');
-    showApp();
+    setVersion(null);
+    enterApp();
   } catch (err) { $('#login-error').textContent = err.message; }
 });
-$('#logout').addEventListener('click', async () => { await api('/logout', { body: {} }); showLogin(); });
+$('#logout').addEventListener('click', async () => { await api('/logout', { body: {} }); setVersion(null); showLogin(); });
 
 // ---------------- Flikar ----------------
 function switchTab(tab) {
@@ -691,5 +729,5 @@ window.addEventListener('beforeunload', (e) => { if (state.dirty) e.preventDefau
 
 // ---------------- Start ----------------
 (async () => {
-  try { state.me = await api('/me'); showApp(); } catch { showLogin(); }
+  try { state.me = await api('/me'); enterApp(); } catch { showLogin(); }
 })();

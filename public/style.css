@@ -84,6 +84,25 @@ button.block { width: 100%; padding: 9px; margin-top: 6px; }
 .login-card .brand { margin-bottom: 22px; }
 .login-card h1 { margin-bottom: 4px; }
 
+/* Val av version */
+.chooser { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: var(--sidebar); }
+.chooser-inner { width: 100%; max-width: 760px; text-align: center; }
+.chooser-inner .logo { height: 34px; margin: 0 auto 22px; }
+.chooser-inner h1 { font-size: 22px; margin-bottom: 22px; }
+.chooser-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.choice {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left; white-space: normal;
+  background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 22px; font-weight: 400;
+  transition: border-color .15s, box-shadow .15s;
+}
+.choice:hover { background: #fff; border-color: var(--sky); box-shadow: 0 0 0 3px rgba(56, 189, 248, .2); }
+.choice-title { font-size: 17px; font-weight: 600; }
+.sq.big { width: 40px; height: 40px; border-radius: 9px; font-size: 14px; }
+.chooser-logout { margin-top: 20px; }
+.v2-empty { text-align: center; padding: 48px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.v2-empty .primary { margin-top: 12px; }
+@media (max-width: 600px) { .chooser-cards { grid-template-columns: 1fr; } }
+
 /* Ramverk: sidomeny + innehåll */
 .shell { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
 .sidebar {
