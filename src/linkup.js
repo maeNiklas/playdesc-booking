@@ -1,6 +1,8 @@
 // Klient för LinkupAPI v2 (https://docs.linkupapi.com).
 // Alla anrop är POST mot /v2/<resurs> med { account_id, action, params } och headern x-api-key.
 
+const crypto = require('node:crypto');
+
 const BASE_URL = 'https://api.linkupapi.com/v2';
 
 class LinkupError extends Error {
@@ -25,11 +27,11 @@ function mapInvitationState(data) {
 function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 60000 }) {
   if (!apiKey || !accountId) throw new Error('LINKUP_API_KEY och LINKUP_ACCOUNT_ID måste vara satta (eller LINKUP_MOCK=1).');
 
-  async function call(resource, action, params) {
+  async function call(resource, action, params, rawBody) {
     const res = await fetchImpl(`${BASE_URL}/${resource}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': apiKey },
-      body: JSON.stringify({ account_id: accountId, action, params }),
+      body: JSON.stringify(rawBody || { account_id: accountId, action, params }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     let body;
@@ -71,7 +73,22 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
       const data = await call('profiles', 'search_people', params);
       return data.profiles || [];
     },
+    /** Registrerar en webhook som postar "accepted_invitation" till url. Returnerar { webhook_id, secret }. */
+    async createWebhook(url) {
+      return call('webhooks', null, null, { account_id: accountId, url, events: ['accepted_invitation'], enable_signature: true });
+    },
   };
+}
+
+/** Verifierar LinkupAPI:s HMAC-signatur (X-Linkup-Signature: v1=<hex>) över "<timestamp>.<rå body>". */
+function verifyWebhookSignature(secret, headers, rawBody, { maxSkewSeconds = 300 } = {}) {
+  const ts = headers['x-linkup-timestamp'] || '';
+  const sig = headers['x-linkup-signature'] || '';
+  if (!secret || !sig.startsWith('v1=') || !/^\d+$/.test(ts)) return false;
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > maxSkewSeconds) return false;
+  const expected = crypto.createHmac('sha256', secret).update(`${ts}.`).update(rawBody).digest('hex');
+  const given = sig.slice(3);
+  return given.length === expected.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
 }
 
 /**
@@ -115,7 +132,11 @@ function createMockClient({ log = console.log } = {}) {
         },
       ];
     },
+    async createWebhook(url) {
+      log(`[MOCK] Webhook registrerad: ${url}`);
+      return { webhook_id: 'mock-webhook', secret: 'mock-secret' };
+    },
   };
 }
 
-module.exports = { createLinkupClient, createMockClient, mapInvitationState, LinkupError };
+module.exports = { createLinkupClient, createMockClient, mapInvitationState, verifyWebhookSignature, LinkupError };

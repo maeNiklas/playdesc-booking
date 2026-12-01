@@ -44,9 +44,13 @@ function toast(msg, isError = false) {
   toastTimer = setTimeout(() => (t.hidden = true), isError ? 7000 : 4000);
 }
 
+function toDate(s) {
+  // Postgres ger ISO-tid med tidszon; äldre SQLite-format ("YYYY-MM-DD HH:MM:SS") tolkas som UTC.
+  return new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : String(s).replace(' ', 'T') + 'Z');
+}
 function fmtDateTime(s) {
   if (!s) return '';
-  const d = new Date(s.includes('T') ? s : s.replace(' ', 'T') + 'Z');
+  const d = toDate(s);
   return d.toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' });
 }
 
@@ -112,7 +116,7 @@ async function selectContact(id, { autoCheck = true } = {}) {
   state.history = history;
   renderDetail();
   // Kolla status automatiskt om den är okänd eller äldre än 12 timmar (kostar 1 credit i LinkupAPI).
-  const stale = !contact.status_checked_at || Date.now() - new Date(contact.status_checked_at.replace(' ', 'T') + 'Z') > 12 * 3600e3;
+  const stale = !contact.status_checked_at || Date.now() - toDate(contact.status_checked_at) > 12 * 3600e3;
   if (autoCheck && contact.linkedin_url && stale) checkStatus();
 }
 
@@ -459,7 +463,25 @@ function editTemplate(t) {
 $('#new-template').addEventListener('click', () => editTemplate(null));
 
 // ---------------- Logg ----------------
+function renderWebhookStatus() {
+  const w = state.me.webhook;
+  $('#webhook-status').innerHTML = w
+    ? `<span class="badge ok">Aktiv</span> LinkedIn meddelar appen direkt när någon accepterar (sedan ${fmtDateTime(w.since)}). <button id="webhook-btn" class="link small">Koppla om</button>`
+    : `<span class="badge warn">Inte aktiverad</span> Meddelanden skickas då bara vid den dagliga kontrollen eller när du klickar på knappen. <button id="webhook-btn" class="primary small">Aktivera</button>`;
+  $('#webhook-btn').addEventListener('click', async (e) => {
+    if (w && !confirm('Registrera webhooken på nytt hos LinkupAPI?')) return;
+    e.target.disabled = true;
+    try {
+      await api('/settings/webhook', { body: {} });
+      state.me = await api('/me');
+      toast('Automatisk uppföljning aktiverad');
+    } catch (err) { toast(err.message, true); }
+    renderWebhookStatus();
+  });
+}
+
 async function loadLog() {
+  renderWebhookStatus();
   const { outreach } = await api('/outreach');
   $('#log-table tbody').innerHTML = outreach.map((o) => {
     const [lbl, cls] = OUTREACH_STATUS[o.status] || [o.status, 'neutral'];

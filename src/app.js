@@ -1,0 +1,345 @@
+const express = require('express');
+const crypto = require('node:crypto');
+const path = require('node:path');
+const { httpError, INVITE_NOTE_MAX } = require('./outreach');
+const { csvToContacts, normalizeLinkedinUrl } = require('./csv');
+const { verifyWebhookSignature } = require('./linkup');
+
+/**
+ * Bygger Express-appen. getCtx() ger { db, linkup, outreach } (skapas en gång per process/kall start).
+ * config: { users, appPassword, sessionSecret, cronSecret }
+ */
+function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret, serveStatic = true }) {
+  const app = express();
+  app.disable('x-powered-by');
+
+  const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+  // ---------- Webhook från LinkupAPI (före JSON-tolkningen: signaturen kräver rå body) ----------
+  app.post('/api/webhooks/linkup', express.raw({ type: '*/*', limit: '2mb' }), wrap(async (req, res) => {
+    const { db, outreach } = await getCtx();
+    const secret = (await db.get("SELECT value FROM settings WHERE key = 'webhook_secret'"))?.value;
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
+    if (!verifyWebhookSignature(secret, req.headers, raw)) return res.status(401).json({ error: 'Ogiltig signatur' });
+    let payload;
+    try { payload = JSON.parse(raw.toString('utf8')); } catch { return res.status(400).json({ error: 'Ogiltig JSON' }); }
+    const ev = payload.event || {};
+    if (ev.type !== 'accepted_invitation') return res.json({ ignored: ev.type || 'okänd' });
+    const result = await outreach.handleAcceptedConnections(ev.new_connections || []);
+    console.log(`Webhook accepted_invitation: ${result.matched} matchade, ${result.sent} skickade, ${result.errors} fel`);
+    res.json(result);
+  }));
+
+  // ---------- Schemalagd kontroll (Vercel Cron skickar Authorization: Bearer CRON_SECRET) ----------
+  app.get('/api/cron/process', wrap(async (req, res) => {
+    if (!cronSecret || req.headers.authorization !== `Bearer ${cronSecret}`) return res.status(401).json({ error: 'Obehörig' });
+    const { outreach } = await getCtx();
+    const r = await outreach.processWaiting();
+    console.log(`Schemalagd uppföljning: ${r.checked} kontrollerade, ${r.sent} skickade, ${r.expired} utgångna, ${r.errors} fel`);
+    res.json(r);
+  }));
+
+  app.use(express.json({ limit: '10mb' }));
+
+  // ---------- Inloggning ----------
+  const COOKIE = 'pd_session';
+  const sign = (v) => crypto.createHmac('sha256', sessionSecret).update(v).digest('base64url');
+  const makeToken = (name) => {
+    const payload = Buffer.from(JSON.stringify({ name, exp: Date.now() + 14 * 86400000 })).toString('base64url');
+    return `${payload}.${sign(payload)}`;
+  };
+  const readToken = (token) => {
+    if (!token) return null;
+    const [payload, sig] = token.split('.');
+    if (!payload || !sig) return null;
+    const expected = sign(payload);
+    if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+    try {
+      const data = JSON.parse(Buffer.from(payload, 'base64url').toString());
+      return data.exp > Date.now() ? data : null;
+    } catch { return null; }
+  };
+  const getCookie = (req) => {
+    const m = (req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`));
+    return m ? decodeURIComponent(m[1]) : null;
+  };
+  const isHttps = (req) => req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const cookieAttrs = (req) => `Path=/; HttpOnly; SameSite=Lax${isHttps(req) ? '; Secure' : ''}`;
+
+  app.post('/api/login', (req, res) => {
+    const { password, name } = req.body || {};
+    let n = String(name || '').trim().slice(0, 80);
+    if (!n) return res.status(400).json({ error: 'Fyll i ditt namn.' });
+    if (users.length) {
+      // Namngivna användare: namnet måste finnas och lösenordet höra till just det namnet.
+      const u = users.find((x) => x.name.toLowerCase() === n.toLowerCase());
+      if (!u || !safeEqual(password, u.password)) return res.status(401).json({ error: 'Fel namn eller lösenord.' });
+      n = u.name;
+    } else if (!appPassword || !safeEqual(password, appPassword)) {
+      return res.status(401).json({ error: 'Fel lösenord.' });
+    }
+    res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(makeToken(n))}; Max-Age=${14 * 86400}; ${cookieAttrs(req)}`);
+    res.json({ name: n });
+  });
+  app.post('/api/logout', (req, res) => {
+    res.setHeader('Set-Cookie', `${COOKIE}=; Max-Age=0; ${cookieAttrs(req)}`);
+    res.json({ ok: true });
+  });
+
+  app.use('/api', (req, res, next) => {
+    const s = readToken(getCookie(req));
+    if (!s) return res.status(401).json({ error: 'Inte inloggad.' });
+    req.user = s.name;
+    next();
+  });
+
+  app.get('/api/me', wrap(async (req, res) => {
+    const { linkup, db } = await getCtx();
+    const webhook = await db.get("SELECT value, updated_at FROM settings WHERE key = 'webhook_url'");
+    res.json({ name: req.user, mock: !!linkup.mock, inviteNoteMax: INVITE_NOTE_MAX, webhook: webhook ? { url: webhook.value, since: webhook.updated_at } : null });
+  }));
+
+  // ---------- Kontakter ----------
+  const contactCols = 'id, first_name, last_name, company, title, linkedin_url, email, phone, connection_status, status_checked_at, created_at';
+  const getContactRow = (db, id) => db.get(`SELECT ${contactCols} FROM contacts WHERE id = $1`, [id]);
+
+  app.get('/api/contacts', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const term = String(req.query.q || '').trim();
+    const limit = Math.min(Number(req.query.limit) || 50, 500);
+    let rows;
+    if (term) {
+      const words = term.split(/\s+/).filter(Boolean).slice(0, 6);
+      const cond = words.map((_, i) => `(first_name || ' ' || last_name || ' ' || company || ' ' || email) ILIKE $${i + 1}`).join(' AND ');
+      rows = await db.all(`SELECT ${contactCols} FROM contacts WHERE ${cond} ORDER BY first_name, last_name LIMIT $${words.length + 1}`,
+        [...words.map((w) => `%${w.replace(/[\\%_]/g, '\\$&')}%`), limit]);
+    } else {
+      rows = await db.all(`SELECT ${contactCols} FROM contacts ORDER BY created_at DESC, id DESC LIMIT $1`, [limit]);
+    }
+    const { n: total } = await db.get('SELECT COUNT(*)::int AS n FROM contacts');
+    res.json({ contacts: rows, total });
+  }));
+
+  app.get('/api/contacts/:id', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const c = await getContactRow(db, toId(req.params.id));
+    if (!c) throw httpError(404, 'Kontakten finns inte.');
+    const history = await db.all('SELECT * FROM outreach WHERE contact_id = $1 ORDER BY id DESC', [c.id]);
+    res.json({ contact: c, history });
+  }));
+
+  async function upsertContact(db, c) {
+    if (c.linkedin_url) {
+      const row = await db.get(
+        `INSERT INTO contacts (first_name, last_name, company, title, linkedin_url, email, phone) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (linkedin_url) DO UPDATE SET first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name,
+           company = COALESCE(NULLIF(EXCLUDED.company, ''), contacts.company), title = COALESCE(NULLIF(EXCLUDED.title, ''), contacts.title),
+           email = COALESCE(NULLIF(EXCLUDED.email, ''), contacts.email), phone = COALESCE(NULLIF(EXCLUDED.phone, ''), contacts.phone), updated_at = now()
+         RETURNING id, (xmax = 0) AS created`,
+        [c.first_name, c.last_name, c.company, c.title, c.linkedin_url, c.email, c.phone]
+      );
+      return { id: row.id, created: row.created };
+    }
+    // Utan URL: undvik dubbletter på namn + företag.
+    const existing = await db.get(
+      'SELECT id FROM contacts WHERE linkedin_url IS NULL AND lower(first_name) = lower($1) AND lower(last_name) = lower($2) AND lower(company) = lower($3)',
+      [c.first_name, c.last_name, c.company]
+    );
+    if (existing) return { id: existing.id, created: false };
+    const row = await db.get('INSERT INTO contacts (first_name, last_name, company, title, linkedin_url, email, phone) VALUES ($1, $2, $3, $4, NULL, $5, $6) RETURNING id',
+      [c.first_name, c.last_name, c.company, c.title, c.email, c.phone]);
+    return { id: row.id, created: true };
+  }
+
+  app.post('/api/contacts/import', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const { csv } = req.body || {};
+    if (!csv || typeof csv !== 'string') throw httpError(400, 'Ingen CSV-data skickades.');
+    let parsed;
+    try { parsed = csvToContacts(csv); } catch (e) { throw httpError(400, e.message); }
+    if (parsed.contacts.length > 5000) throw httpError(400, 'Max 5000 personer per import – dela upp filen.');
+    let created = 0, updated = 0;
+    for (const c of parsed.contacts) ((await upsertContact(db, c)).created ? created++ : updated++);
+    const withoutUrl = parsed.contacts.filter((c) => !c.linkedin_url).length;
+    res.json({ created, updated, withoutUrl, skipped: parsed.skipped, unknownHeaders: parsed.unknownHeaders });
+  }));
+
+  app.post('/api/contacts', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const b = req.body || {};
+    const c = cleanContact(b);
+    if (!c.first_name && !c.last_name) throw httpError(400, 'Namn saknas.');
+    if (b.linkedin_url && !c.linkedin_url) throw httpError(400, 'Ogiltig LinkedIn-URL. Den ska se ut som https://www.linkedin.com/in/namn');
+    const { id } = await upsertContact(db, c);
+    res.json({ contact: await getContactRow(db, id) });
+  }));
+
+  app.put('/api/contacts/:id', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const existing = await db.get('SELECT * FROM contacts WHERE id = $1', [toId(req.params.id)]);
+    if (!existing) throw httpError(404, 'Kontakten finns inte.');
+    const b = req.body || {};
+    const c = cleanContact({ ...existing, ...b });
+    if (b.linkedin_url && !c.linkedin_url) throw httpError(400, 'Ogiltig LinkedIn-URL. Den ska se ut som https://www.linkedin.com/in/namn');
+    if (c.linkedin_url) {
+      const dup = await db.get('SELECT id FROM contacts WHERE linkedin_url = $1 AND id <> $2', [c.linkedin_url, existing.id]);
+      if (dup) throw httpError(409, 'En annan kontakt har redan den LinkedIn-URL:en.');
+    }
+    const urlChanged = c.linkedin_url !== existing.linkedin_url;
+    await db.run(
+      `UPDATE contacts SET first_name = $1, last_name = $2, company = $3, title = $4, linkedin_url = $5, email = $6, phone = $7,
+        connection_status = CASE WHEN $8 THEN 'unknown' ELSE connection_status END,
+        status_checked_at = CASE WHEN $8 THEN NULL ELSE status_checked_at END,
+        profile_urn = CASE WHEN $8 THEN NULL ELSE profile_urn END, updated_at = now() WHERE id = $9`,
+      [c.first_name, c.last_name, c.company, c.title, c.linkedin_url, c.email, c.phone, urlChanged, existing.id]
+    );
+    res.json({ contact: await getContactRow(db, existing.id) });
+  }));
+
+  app.delete('/api/contacts/:id', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    await db.run('DELETE FROM contacts WHERE id = $1', [toId(req.params.id)]);
+    res.json({ ok: true });
+  }));
+
+  app.post('/api/contacts/:id/check', wrap(async (req, res) => {
+    const { db, outreach } = await getCtx();
+    const c = await db.get('SELECT * FROM contacts WHERE id = $1', [toId(req.params.id)]);
+    if (!c) throw httpError(404, 'Kontakten finns inte.');
+    res.json({ connection_status: await outreach.refreshStatus(c) });
+  }));
+
+  app.post('/api/contacts/:id/find-linkedin', wrap(async (req, res) => {
+    const { db, linkup } = await getCtx();
+    const c = await db.get('SELECT * FROM contacts WHERE id = $1', [toId(req.params.id)]);
+    if (!c) throw httpError(404, 'Kontakten finns inte.');
+    res.json({ profiles: await linkup.searchPeople({ firstName: c.first_name, lastName: c.last_name, company: c.company }) });
+  }));
+
+  // ---------- Mallar ----------
+  app.get('/api/templates', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    res.json({ templates: await db.all('SELECT * FROM templates ORDER BY sort_order, id') });
+  }));
+  app.post('/api/templates', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const t = cleanTemplate(req.body);
+    const row = await db.get(
+      'INSERT INTO templates (name, body, invite_note, sort_order) VALUES ($1, $2, $3, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM templates)) RETURNING *',
+      [t.name, t.body, t.invite_note]
+    );
+    res.json({ template: row });
+  }));
+  app.put('/api/templates/:id', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const t = cleanTemplate(req.body);
+    const row = await db.get('UPDATE templates SET name = $1, body = $2, invite_note = $3 WHERE id = $4 RETURNING *', [t.name, t.body, t.invite_note, toId(req.params.id)]);
+    if (!row) throw httpError(404, 'Mallen finns inte.');
+    res.json({ template: row });
+  }));
+  app.delete('/api/templates/:id', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    await db.run('DELETE FROM templates WHERE id = $1', [toId(req.params.id)]);
+    res.json({ ok: true });
+  }));
+
+  // ---------- Utskick ----------
+  app.post('/api/outreach', wrap(async (req, res) => {
+    const { outreach } = await getCtx();
+    const b = req.body || {};
+    res.json(await outreach.startOutreach({
+      contactId: toId(b.contact_id),
+      templateId: b.template_id ? toId(b.template_id) : null,
+      messageText: b.message_text,
+      inviteNote: b.invite_note,
+      meetingAt: b.meeting_at,
+      createdBy: req.user,
+    }));
+  }));
+
+  app.get('/api/outreach', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const rows = await db.all(`SELECT o.*, c.first_name, c.last_name, c.company, c.linkedin_url
+      FROM outreach o JOIN contacts c ON c.id = o.contact_id ORDER BY o.id DESC LIMIT 200`);
+    res.json({ outreach: rows });
+  }));
+
+  app.post('/api/outreach/:id/cancel', wrap(async (req, res) => {
+    const { db } = await getCtx();
+    const n = await db.run("UPDATE outreach SET status = 'cancelled' WHERE id = $1 AND status = 'waiting_for_accept'", [toId(req.params.id)]);
+    if (!n) throw httpError(409, 'Utskicket väntar inte längre och kan inte avbrytas.');
+    res.json({ ok: true });
+  }));
+
+  app.post('/api/outreach/process', wrap(async (req, res) => {
+    const { outreach } = await getCtx();
+    res.json(await outreach.processWaiting());
+  }));
+
+  // ---------- Inställningar: koppla LinkupAPI-webhooken ----------
+  app.post('/api/settings/webhook', wrap(async (req, res) => {
+    const { db, linkup } = await getCtx();
+    const origin = `${isHttps(req) ? 'https' : 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
+    if (!linkup.mock && !origin.startsWith('https://')) throw httpError(400, 'Webhooken kräver att appen nås via https (t.ex. på Vercel).');
+    const url = `${origin}/api/webhooks/linkup`;
+    const data = await linkup.createWebhook(url);
+    if (!data.secret) throw httpError(502, 'LinkupAPI returnerade ingen signeringsnyckel för webhooken.');
+    const upsert = 'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()';
+    await db.run(upsert, ['webhook_secret', data.secret]);
+    await db.run(upsert, ['webhook_url', url]);
+    await db.run(upsert, ['webhook_id', String(data.webhook_id || '')]);
+    res.json({ url });
+  }));
+
+  // ---------- Statiska filer (lokalt; på Vercel serveras public/ direkt) och fel ----------
+  if (serveStatic) app.use(express.static(path.join(__dirname, '..', 'public')));
+
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    const status = err.status && err.status < 500 ? err.status : err.name === 'LinkupError' ? 502 : 500;
+    if (status >= 500) console.error(err);
+    const msg = err.name === 'LinkupError' ? `LinkedIn/LinkupAPI: ${err.message}`
+      : status >= 500 ? `Något gick fel på servern${err.expose === false ? '' : `: ${err.message}`}` : err.message;
+    res.status(status).json({ error: msg });
+  });
+
+  return app;
+}
+
+function toId(v) {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n <= 0) throw httpError(400, 'Ogiltigt id.');
+  return n;
+}
+
+function safeEqual(given, expected) {
+  const a = crypto.createHash('sha256').update(String(given ?? '')).digest();
+  const b = crypto.createHash('sha256').update(String(expected)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function cleanContact(b) {
+  const s = (v, max = 200) => String(v ?? '').trim().slice(0, max);
+  return {
+    first_name: s(b.first_name),
+    last_name: s(b.last_name),
+    company: s(b.company),
+    title: s(b.title),
+    linkedin_url: normalizeLinkedinUrl(b.linkedin_url),
+    email: s(b.email),
+    phone: s(b.phone, 50),
+  };
+}
+
+function cleanTemplate(b = {}) {
+  const t = {
+    name: String(b.name || '').trim().slice(0, 100),
+    body: String(b.body || '').trim(),
+    invite_note: String(b.invite_note || '').trim(),
+  };
+  if (!t.name) throw httpError(400, 'Mallen behöver ett namn.');
+  if (!t.body) throw httpError(400, 'Mallen behöver en meddelandetext.');
+  return t;
+}
+
+module.exports = { createApp };

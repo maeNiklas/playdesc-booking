@@ -1,9 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const { csvToContacts, normalizeLinkedinUrl } = require('../src/csv');
 const { openDb } = require('../src/db');
 const { createOutreachService, renderTemplate } = require('../src/outreach');
-const { mapInvitationState, createLinkupClient } = require('../src/linkup');
+const { mapInvitationState, createLinkupClient, verifyWebhookSignature } = require('../src/linkup');
+const { parseUsers } = require('../src/config');
 
 test('normaliserar LinkedIn-URL:er', () => {
   assert.equal(normalizeLinkedinUrl('linkedin.com/in/Anna-S/'), 'https://www.linkedin.com/in/anna-s');
@@ -41,65 +43,119 @@ test('tolkar check_invitation', () => {
   assert.equal(mapInvitationState({ invitation_state: 'NO_INVITATION' }), 'not_connected');
 });
 
+test('tolkar APP_USERS', () => {
+  assert.deepEqual(parseUsers('Niklas:a:b; Lisa:x'), [{ name: 'Niklas', password: 'a:b' }, { name: 'Lisa', password: 'x' }]);
+  assert.throws(() => parseUsers('Niklas'), /namn:lösenord/);
+});
+
+test('verifierar webhook-signatur', () => {
+  const body = Buffer.from('{"a":1}');
+  const ts = String(Math.floor(Date.now() / 1000));
+  const sig = 'v1=' + crypto.createHmac('sha256', 's3').update(`${ts}.`).update(body).digest('hex');
+  assert.equal(verifyWebhookSignature('s3', { 'x-linkup-timestamp': ts, 'x-linkup-signature': sig }, body), true);
+  assert.equal(verifyWebhookSignature('fel', { 'x-linkup-timestamp': ts, 'x-linkup-signature': sig }, body), false);
+  assert.equal(verifyWebhookSignature('s3', { 'x-linkup-timestamp': '1000', 'x-linkup-signature': sig }, body), false);
+  assert.equal(verifyWebhookSignature(undefined, {}, body), false);
+});
+
 function fakeLinkup(initial) {
   const calls = [];
   const status = { ...initial };
   return {
     calls, status,
     async checkConnection(url) { calls.push(['check', url]); return { status: status[url] }; },
-    async invite(url, msg) { calls.push(['invite', url, msg]); status[url] = 'pending_sent'; return {}; },
+    async invite(url, msg) { calls.push(['invite', url, msg]); status[url] = 'pending_sent'; return { profile_urn: 'urn:li:fsd_profile:X' + url.slice(-1) }; },
     async sendMessage(url, text) { calls.push(['send', url, text]); return {}; },
   };
 }
 
-function setup(initial) {
-  const db = openDb(':memory:');
+async function setup(initial) {
+  const db = await openDb(); // PGlite i minnet
   const linkup = fakeLinkup(initial);
   const svc = createOutreachService({ db, linkup, log: () => {} });
-  const add = (url) => Number(db.prepare("INSERT INTO contacts (first_name, last_name, linkedin_url) VALUES ('A', 'B', ?)").run(url).lastInsertRowid);
+  const add = async (url) => (await db.get("INSERT INTO contacts (first_name, last_name, linkedin_url) VALUES ('A', 'B', $1) RETURNING id", [url])).id;
   return { db, linkup, svc, add };
 }
 
+test('mallar läggs in vid första start', async () => {
+  const db = await openDb();
+  assert.equal((await db.all('SELECT * FROM templates')).length, 3);
+});
+
 test('connectad: meddelandet skickas direkt', async () => {
   const url = 'https://www.linkedin.com/in/a';
-  const { linkup, svc, add } = setup({ [url]: 'connected' });
-  const r = await svc.startOutreach({ contactId: add(url), messageText: 'Hej', createdBy: 'Lisa' });
+  const { linkup, svc, add } = await setup({ [url]: 'connected' });
+  const r = await svc.startOutreach({ contactId: await add(url), messageText: 'Hej', createdBy: 'Lisa' });
   assert.equal(r.action, 'message_sent');
   assert.equal(r.outreach.status, 'sent');
   assert.deepEqual(linkup.calls.map((c) => c[0]), ['check', 'send']);
 });
 
-test('ej connectad: connect-förfrågan först, meddelandet efter accept', async () => {
+test('ej connectad: connect-förfrågan först, meddelandet efter accept (kontroll)', async () => {
   const url = 'https://www.linkedin.com/in/b';
-  const { linkup, svc, add, db } = setup({ [url]: 'not_connected' });
-  const id = add(url);
+  const { linkup, svc, add, db } = await setup({ [url]: 'not_connected' });
+  const id = await add(url);
   const r = await svc.startOutreach({ contactId: id, messageText: 'Hej', inviteNote: 'Notis', createdBy: 'Lisa' });
   assert.equal(r.action, 'invite_sent');
   assert.equal(r.outreach.status, 'waiting_for_accept');
   assert.deepEqual(linkup.calls.map((c) => c[0]), ['check', 'invite']);
   assert.equal(linkup.calls[1][2], 'Notis');
 
-  // Inte accepterad ännu
   let p = await svc.processWaiting();
   assert.equal(p.sent, 0);
 
-  // Personen accepterar
   linkup.status[url] = 'connected';
   p = await svc.processWaiting();
   assert.equal(p.sent, 1);
-  assert.equal(db.prepare('SELECT status FROM outreach').get().status, 'sent');
+  assert.equal((await db.get('SELECT status FROM outreach')).status, 'sent');
   assert.equal(linkup.calls.at(-1)[0], 'send');
-  assert.equal(db.prepare('SELECT connection_status FROM contacts WHERE id = ?').get(id).connection_status, 'connected');
+  assert.equal((await db.get('SELECT connection_status FROM contacts WHERE id = $1', [id])).connection_status, 'connected');
 
-  // Inget skickas två gånger
   p = await svc.processWaiting();
   assert.equal(p.checked, 0);
 });
 
+test('webhook accepted_invitation skickar köat meddelande, en gång', async () => {
+  const url = 'https://www.linkedin.com/in/maria-x';
+  const { linkup, svc, add, db } = await setup({ [url]: 'not_connected' });
+  const id = await add(url);
+  await svc.startOutreach({ contactId: id, messageText: 'Hej Maria' });
+  const payload = [{ profile_url: 'https://www.linkedin.com/in/Maria-X/', member_urn: 'urn:li:fsd_profile:annat', name: 'Maria' }, { profile_url: 'https://www.linkedin.com/in/okand/' }];
+  const r = await svc.handleAcceptedConnections(payload);
+  assert.deepEqual(r, { matched: 1, sent: 1, errors: 0 });
+  assert.equal((await db.get('SELECT status FROM outreach')).status, 'sent');
+  assert.equal(linkup.calls.filter((c) => c[0] === 'send').length, 1);
+  // Samma händelse igen (at-least-once) ska inte skicka igen
+  const again = await svc.handleAcceptedConnections(payload);
+  assert.equal(again.sent, 0);
+  assert.equal(linkup.calls.filter((c) => c[0] === 'send').length, 1);
+});
+
+test('webhook matchar även på profile_urn från inbjudan', async () => {
+  const url = 'https://www.linkedin.com/in/q';
+  const { svc, add, db } = await setup({ [url]: 'not_connected' });
+  await svc.startOutreach({ contactId: await add(url), messageText: 'Hej' });
+  const r = await svc.handleAcceptedConnections([{ profile_url: 'https://www.linkedin.com/in/ACoAAbcdef', member_urn: 'urn:li:fsd_profile:Xq' }]);
+  assert.equal(r.sent, 1);
+  assert.equal((await db.get('SELECT status FROM outreach')).status, 'sent');
+});
+
+test('misslyckat utskick lämnas kvar i kön med felmeddelande', async () => {
+  const url = 'https://www.linkedin.com/in/e';
+  const { linkup, svc, add, db } = await setup({ [url]: 'pending_sent' });
+  await svc.startOutreach({ contactId: await add(url), messageText: 'Hej' });
+  linkup.sendMessage = async () => { throw new Error('LinkedIn nere'); };
+  const r = await svc.handleAcceptedConnections([{ profile_url: url }]);
+  assert.equal(r.errors, 1);
+  const o = await db.get('SELECT status, error FROM outreach');
+  assert.equal(o.status, 'waiting_for_accept');
+  assert.match(o.error, /LinkedIn nere/);
+});
+
 test('väntande inbjudan: köas utan ny förfrågan, och dubbletter stoppas', async () => {
   const url = 'https://www.linkedin.com/in/c';
-  const { linkup, svc, add } = setup({ [url]: 'pending_sent' });
-  const id = add(url);
+  const { linkup, svc, add } = await setup({ [url]: 'pending_sent' });
+  const id = await add(url);
   const r = await svc.startOutreach({ contactId: id, messageText: 'Hej' });
   assert.equal(r.action, 'queued');
   assert.ok(!linkup.calls.some((c) => c[0] === 'invite'));
@@ -108,8 +164,8 @@ test('väntande inbjudan: köas utan ny förfrågan, och dubbletter stoppas', as
 
 test('för lång notis avvisas innan något skickas', async () => {
   const url = 'https://www.linkedin.com/in/d';
-  const { linkup, svc, add } = setup({ [url]: 'not_connected' });
-  await assert.rejects(svc.startOutreach({ contactId: add(url), messageText: 'Hej', inviteNote: 'x'.repeat(301) }), /300/);
+  const { linkup, svc, add } = await setup({ [url]: 'not_connected' });
+  await assert.rejects(svc.startOutreach({ contactId: await add(url), messageText: 'Hej', inviteNote: 'x'.repeat(301) }), /300/);
   assert.equal(linkup.calls.length, 0);
 });
 
@@ -128,6 +184,9 @@ test('LinkupAPI-klienten skickar rätt anrop', async () => {
   await c.sendMessage('u', 'hej');
   assert.equal(sent[1].url, 'https://api.linkupapi.com/v2/messages');
   assert.deepEqual(sent[1].body.params, { profile_url: 'u', message_text: 'hej' });
+  await c.createWebhook('https://app/api/webhooks/linkup');
+  assert.equal(sent[2].url, 'https://api.linkupapi.com/v2/webhooks');
+  assert.deepEqual(sent[2].body, { account_id: 'acc', url: 'https://app/api/webhooks/linkup', events: ['accepted_invitation'], enable_signature: true });
 });
 
 test('LinkupAPI-fel med CANT_RESEND_YET tolkas', async () => {

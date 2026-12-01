@@ -1,84 +1,123 @@
-const { DatabaseSync } = require('node:sqlite');
-const fs = require('node:fs');
-const path = require('node:path');
+// Databaslager för Postgres (Supabase i drift). Utan DATABASE_URL används PGlite, en inbyggd
+// Postgres, så att appen och testerna kan köras lokalt utan Supabase.
 
-function openDb(dbPath) {
-  if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const db = new DatabaseSync(dbPath);
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS contacts (
+    id SERIAL PRIMARY KEY,
+    first_name TEXT NOT NULL DEFAULT '',
+    last_name TEXT NOT NULL DEFAULT '',
+    company TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    linkedin_url TEXT UNIQUE,
+    profile_urn TEXT,
+    email TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    -- connected | pending_sent | pending_received | not_connected | unknown
+    connection_status TEXT NOT NULL DEFAULT 'unknown',
+    status_checked_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
 
-    CREATE TABLE IF NOT EXISTS contacts (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      first_name TEXT NOT NULL DEFAULT '',
-      last_name TEXT NOT NULL DEFAULT '',
-      company TEXT NOT NULL DEFAULT '',
-      title TEXT NOT NULL DEFAULT '',
-      linkedin_url TEXT,
-      email TEXT NOT NULL DEFAULT '',
-      phone TEXT NOT NULL DEFAULT '',
-      -- connected | pending_sent | pending_received | not_connected | unknown
-      connection_status TEXT NOT NULL DEFAULT 'unknown',
-      status_checked_at TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS contacts_linkedin_url ON contacts(linkedin_url) WHERE linkedin_url IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS templates (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    body TEXT NOT NULL,
+    invite_note TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
 
-    CREATE TABLE IF NOT EXISTS templates (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      body TEXT NOT NULL,
-      invite_note TEXT NOT NULL DEFAULT '',
-      sort_order INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
+  CREATE TABLE IF NOT EXISTS outreach (
+    id SERIAL PRIMARY KEY,
+    contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    template_id INTEGER REFERENCES templates(id) ON DELETE SET NULL,
+    message_text TEXT NOT NULL,
+    invite_note TEXT NOT NULL DEFAULT '',
+    meeting_at TEXT,
+    -- sent | waiting_for_accept | sending | failed | expired | cancelled
+    status TEXT NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    invite_sent_at TIMESTAMPTZ,
+    sent_at TIMESTAMPTZ,
+    last_checked_at TIMESTAMPTZ,
+    error TEXT
+  );
+  CREATE INDEX IF NOT EXISTS outreach_status ON outreach(status);
+  CREATE INDEX IF NOT EXISTS outreach_contact ON outreach(contact_id);
 
-    CREATE TABLE IF NOT EXISTS outreach (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
-      template_id INTEGER REFERENCES templates(id) ON DELETE SET NULL,
-      message_text TEXT NOT NULL,
-      invite_note TEXT NOT NULL DEFAULT '',
-      meeting_at TEXT,
-      -- sent | waiting_for_accept | failed | expired | cancelled
-      status TEXT NOT NULL,
-      created_by TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      invite_sent_at TEXT,
-      sent_at TEXT,
-      last_checked_at TEXT,
-      error TEXT
-    );
-    CREATE INDEX IF NOT EXISTS outreach_status ON outreach(status);
-  `);
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+`;
 
-  const count = db.prepare('SELECT COUNT(*) AS n FROM templates').get().n;
-  if (count === 0) seedTemplates(db);
+/** Gemensamt gränssnitt: all(sql, params), get(sql, params), run(sql, params) -> antal påverkade rader. */
+function wrap(queryFn, closeFn) {
+  return {
+    async all(sql, params = []) { return (await queryFn(sql, params)).rows; },
+    async get(sql, params = []) { return (await queryFn(sql, params)).rows[0]; },
+    async run(sql, params = []) { const r = await queryFn(sql, params); return r.rowCount ?? r.affectedRows ?? 0; },
+    close: closeFn,
+  };
+}
+
+async function connectPostgres(url) {
+  const { Pool } = require('pg');
+  const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
+  // Supabase kräver SSL. sslmode i URL:en tas bort så att SSL-inställningen nedan gäller.
+  const connectionString = url.replace(/([?&])sslmode=[^&]*&?/, '$1').replace(/[?&]$/, '');
+  const pool = new Pool({
+    connectionString,
+    ssl: local ? false : { rejectUnauthorized: false },
+    max: Number(process.env.DB_POOL_MAX) || 3,
+    idleTimeoutMillis: 10000,
+  });
+  return wrap((sql, params) => pool.query(sql, params), () => pool.end());
+}
+
+async function connectPglite(dataDir) {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const db = dataDir ? new PGlite(dataDir) : new PGlite();
+  return wrap((sql, params) => db.query(sql, params), () => db.close());
+}
+
+/**
+ * Öppnar databasen och skapar tabellerna om de saknas.
+ * url: Postgres-URL (Supabase) eller tom för PGlite. pgliteDir: katalog för lokal PGlite, tom = i minnet.
+ */
+async function openDb({ url, pgliteDir } = {}) {
+  const db = url ? await connectPostgres(url) : await connectPglite(pgliteDir);
+  for (const stmt of SCHEMA.split(';').map((s) => s.trim()).filter(Boolean)) await db.run(stmt);
+  const { n } = await db.get('SELECT COUNT(*)::int AS n FROM templates');
+  if (n === 0) await seedTemplates(db);
   return db;
 }
 
-function seedTemplates(db) {
-  const insert = db.prepare('INSERT INTO templates (name, body, invite_note, sort_order) VALUES (?, ?, ?, ?)');
-  insert.run(
-    'Bekräftelse på bokat möte',
-    'Hej {förnamn}!\n\nTack för att du tog dig tid att prata med {bokare} – jag ser fram emot vårt möte {mötesdatum} kl. {mötestid}.\n\nHör gärna av dig här om något dyker upp innan dess.\n\nVänliga hälsningar',
-    'Hej {förnamn}! Vi har ett möte inbokat {mötesdatum} – ser fram emot att ses. Connectar gärna här i förväg.',
-    1
-  );
-  insert.run(
-    'Kort hälsning inför mötet',
-    'Hej {förnamn}, kul att vi ska ses {mötesdatum}! Säg till om det är något särskilt du vill att vi tar upp.',
-    'Hej {förnamn}! Ser fram emot vårt möte {mötesdatum}.',
-    2
-  );
-  insert.run(
-    'Möte med agenda',
-    'Hej {förnamn}!\n\nVi ses {mötesdatum} kl. {mötestid}. Mitt förslag på agenda:\n\n1. Kort om {företag} och era utmaningar\n2. Hur vi kan hjälpa till\n3. Nästa steg\n\nLägg gärna till något om du vill.\n\nHälsningar',
-    '',
-    3
-  );
+async function seedTemplates(db) {
+  const rows = [
+    [
+      'Bekräftelse på bokat möte',
+      'Hej {förnamn}!\n\nTack för att du tog dig tid att prata med {bokare} – jag ser fram emot vårt möte {mötesdatum} kl. {mötestid}.\n\nHör gärna av dig här om något dyker upp innan dess.\n\nVänliga hälsningar',
+      'Hej {förnamn}! Vi har ett möte inbokat {mötesdatum} – ser fram emot att ses. Connectar gärna här i förväg.',
+    ],
+    [
+      'Kort hälsning inför mötet',
+      'Hej {förnamn}, kul att vi ska ses {mötesdatum}! Säg till om det är något särskilt du vill att vi tar upp.',
+      'Hej {förnamn}! Ser fram emot vårt möte {mötesdatum}.',
+    ],
+    [
+      'Möte med agenda',
+      'Hej {förnamn}!\n\nVi ses {mötesdatum} kl. {mötestid}. Mitt förslag på agenda:\n\n1. Kort om {företag} och era utmaningar\n2. Hur vi kan hjälpa till\n3. Nästa steg\n\nLägg gärna till något om du vill.\n\nHälsningar',
+      '',
+    ],
+  ];
+  let i = 1;
+  for (const [name, body, note] of rows) {
+    await db.run('INSERT INTO templates (name, body, invite_note, sort_order) VALUES ($1, $2, $3, $4)', [name, body, note, i++]);
+  }
 }
 
 module.exports = { openDb };
