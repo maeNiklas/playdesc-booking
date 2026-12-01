@@ -316,6 +316,27 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ connection_status: await outreach.refreshStatus(c) });
   }));
 
+  app.get('/api/contacts/:id/conversation', wrap(async (req, res) => {
+    const { db, linkup } = await getCtx();
+    const c = await db.get('SELECT * FROM contacts WHERE id = $1', [toId(req.params.id)]);
+    if (!c) throw httpError(404, 'Kontakten finns inte.');
+    if (!c.linkedin_url) return res.json({ messages: [], nextCursor: null, total: 0 });
+    const cursor = req.query.cursor ? String(req.query.cursor).slice(0, 40) : undefined;
+    const r = await linkup.getConversation(c.linkedin_url, { count: 20, cursor });
+    res.json({
+      nextCursor: r.nextCursor,
+      total: r.total,
+      messages: r.messages.map((m) => ({
+        text: m.text || '',
+        timestamp: m.timestamp,
+        isMe: !!(m.sender_info && m.sender_info.is_me),
+        sender: m.sender || [m.sender_info?.first_name, m.sender_info?.last_name].filter(Boolean).join(' '),
+        type: m.message_type || 'TEXT',
+        attachments: (m.attachments || []).map((a) => ({ type: a.type, name: a.name })),
+      })),
+    });
+  }));
+
   app.post('/api/contacts/:id/find-linkedin', wrap(async (req, res) => {
     const { db, linkup } = await getCtx();
     const c = await db.get('SELECT * FROM contacts WHERE id = $1', [toId(req.params.id)]);

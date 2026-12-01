@@ -201,3 +201,22 @@ test('hittar Supabase-URL även med prefix från Vercel-integrationen', () => {
   assert.equal(findDatabaseUrl({ POSTGRES_URL: 'p', DATABASE_URL: 'd' }), 'd');
   assert.equal(findDatabaseUrl({}), '');
 });
+
+test('hämtar konversation utan att markera som läst, och tom historik vid 404', async () => {
+  const sent = [];
+  let reply = { ok: true, status: 200, body: { success: true, data: { messages: [{ text: 'Hej', timestamp: 1, sender_info: { is_me: true } }], next_cursor: '123', total_message_count: 5 } } };
+  const fetchImpl = async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    return { ok: reply.ok, status: reply.status, json: async () => reply.body };
+  };
+  const c = createLinkupClient({ apiKey: 'k', accountId: 'acc', fetchImpl });
+  const r = await c.getConversation('https://www.linkedin.com/in/x', { cursor: '999' });
+  assert.deepEqual(sent[0], { account_id: 'acc', action: 'get_conversation', params: { profile_url: 'https://www.linkedin.com/in/x', count: 20, cursor: '999' } });
+  assert.equal(r.messages.length, 1);
+  assert.equal(r.nextCursor, '123');
+  assert.equal(r.total, 5);
+  reply = { ok: false, status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'Conversation not found' } } };
+  assert.deepEqual(await c.getConversation('u'), { messages: [], nextCursor: null, total: 0 });
+  reply = { ok: false, status: 500, body: { success: false, error: { code: 'CHANNEL_ERROR', message: 'LinkedIn nere' } } };
+  await assert.rejects(c.getConversation('u'), /LinkedIn nere/);
+});

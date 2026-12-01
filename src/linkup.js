@@ -65,6 +65,21 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
     async sendMessage(profileUrl, messageText) {
       return call('messages', 'send', { profile_url: profileUrl, message_text: messageText });
     },
+    /** Meddelanden med personen, nyast först. Markerar aldrig som läst. Kostar 1 credit per 10 meddelanden. */
+    async getConversation(profileUrl, { count = 20, cursor } = {}) {
+      const params = { profile_url: profileUrl, count };
+      if (cursor) params.cursor = cursor;
+      try {
+        const data = await call('messages', 'get_conversation', params);
+        return { messages: data.messages || [], nextCursor: data.next_cursor || null, total: data.total_message_count ?? null };
+      } catch (err) {
+        // Ingen konversation med personen än: behandla som tom historik.
+        if (err.status === 404 || /NOT_FOUND|no conversation|not found/i.test(`${err.code} ${err.subCode} ${err.message}`)) {
+          return { messages: [], nextCursor: null, total: 0 };
+        }
+        throw err;
+      }
+    },
     async searchPeople({ firstName, lastName, company, limit = 5 }) {
       const params = { limit };
       if (firstName) params.first_name = firstName;
@@ -118,6 +133,18 @@ function createMockClient({ log = console.log } = {}) {
     async sendMessage(url, text) {
       log(`[MOCK] Meddelande till ${url}:\n${text}`);
       return { status: 'success' };
+    },
+    async getConversation(url) {
+      if (!/connected/i.test(url) && !accepted.has(url)) return { messages: [], nextCursor: null, total: 0 };
+      const now = Date.now();
+      return {
+        messages: [
+          { text: 'Tack, vi ses då!', timestamp: now - 3600e3, sender: 'Kontakten', sender_info: { is_me: false }, attachments: [] },
+          { text: 'Hej! Ser fram emot vårt möte nästa vecka.', timestamp: now - 2 * 86400e3, sender: 'Du', sender_info: { is_me: true }, attachments: [] },
+        ],
+        nextCursor: null,
+        total: 2,
+      };
     },
     async searchPeople({ firstName, lastName, company }) {
       const slug = `${firstName}-${lastName}`.toLowerCase().replace(/[^a-z0-9-]/g, '');

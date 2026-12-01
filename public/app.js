@@ -135,7 +135,9 @@ async function selectContact(id, { autoCheck = true } = {}) {
   const { contact, history } = await api('/contacts/' + id);
   state.contact = contact;
   state.history = history;
+  state.convo = null;
   renderDetail();
+  if (contact.linkedin_url) loadConversation();
   // Kolla status automatiskt om den är okänd eller äldre än 12 timmar (kostar 1 credit i LinkupAPI).
   const stale = !contact.status_checked_at || Date.now() - toDate(contact.status_checked_at) > 12 * 3600e3;
   if (autoCheck && contact.linkedin_url && stale) checkStatus();
@@ -181,6 +183,8 @@ function renderDetail() {
     ${waiting ? `<div class="status-box"><strong>Ett meddelande väntar redan</strong> på att personen accepterar (skapat ${fmtDateTime(waiting.created_at)} av ${esc(waiting.created_by)}).
       <div class="row"><button data-cancel="${waiting.id}" class="danger">Avbryt väntande meddelande</button></div></div>` : ''}
 
+    ${c.linkedin_url ? `<div class="convo-wrap"><div class="convo-head"><h3>Konversation på LinkedIn</h3><button id="convo-refresh" class="link small">Uppdatera</button></div><div id="convo" class="convo"></div></div>` : ''}
+
     ${c.linkedin_url && !waiting ? `
     <form id="compose">
       <h3>Skicka meddelande</h3>
@@ -202,7 +206,7 @@ function renderDetail() {
       </div>
     </form>` : ''}
 
-    ${state.history.length ? `<div class="history"><h3>Historik</h3><ul class="small">${state.history.map((h) => {
+    ${state.history.length ? `<div class="history"><h3>Utskick via appen</h3><ul class="small">${state.history.map((h) => {
       const [lbl, cls] = OUTREACH_STATUS[h.status] || [h.status, 'neutral'];
       return `<li><span class="chip ${cls}">${lbl}</span> ${fmtDateTime(h.sent_at || h.created_at)} · ${esc(h.created_by)}${h.error ? ` · <span class="muted">${esc(h.error)}</span>` : ''}</li>`;
     }).join('')}</ul></div>` : ''}
@@ -213,6 +217,8 @@ function renderDetail() {
   $('#delete-contact').addEventListener('click', deleteContact);
   $('#check-status')?.addEventListener('click', checkStatus);
   $('#find-linkedin')?.addEventListener('click', findLinkedin);
+  $('#convo-refresh')?.addEventListener('click', () => loadConversation());
+  if (state.convo) renderConversation();
   $$('[data-cancel]').forEach((b) => b.addEventListener('click', () => cancelOutreach(b.dataset.cancel)));
 
   const form = $('#compose');
@@ -368,6 +374,51 @@ async function findLinkedin() {
       } catch (err) { toast(err.message, true); }
     }));
   } catch (err) { box.innerHTML = ''; toast(err.message, true); }
+}
+
+// ---------------- Konversation på LinkedIn ----------------
+async function loadConversation({ older = false } = {}) {
+  const id = state.contact.id;
+  if (!older) state.convo = { loading: true, messages: [] };
+  else state.convo.loadingOlder = true;
+  renderConversation();
+  try {
+    const cursor = older && state.convo.nextCursor ? `?cursor=${encodeURIComponent(state.convo.nextCursor)}` : '';
+    const r = await api(`/contacts/${id}/conversation${cursor}`);
+    if (state.contact?.id !== id) return; // användaren har bytt person
+    const prev = older ? state.convo.messages : [];
+    state.convo = { messages: [...prev, ...r.messages], nextCursor: r.nextCursor, total: r.total };
+  } catch (err) {
+    if (state.contact?.id !== id) return;
+    state.convo = { ...(state.convo || {}), loading: false, loadingOlder: false, error: err.message };
+  }
+  renderConversation();
+}
+
+function renderConversation() {
+  const box = $('#convo');
+  if (!box || !state.convo) return;
+  const cv = state.convo;
+  if (cv.loading) { box.innerHTML = '<p class="muted small convo-empty">Hämtar meddelanden från LinkedIn…</p>'; return; }
+  if (cv.error && !cv.messages.length) { box.innerHTML = `<p class="small convo-empty error">Kunde inte hämta konversationen: ${esc(cv.error)}</p>`; return; }
+  if (!cv.messages.length) { box.innerHTML = '<p class="muted small convo-empty">Inga tidigare meddelanden med personen på LinkedIn.</p>'; return; }
+  // API:t ger nyast först – visa äldst överst, som i en chatt.
+  const msgs = [...cv.messages].reverse();
+  let lastDay = '';
+  const items = msgs.map((m) => {
+    const d = new Date(m.timestamp);
+    const day = d.toLocaleDateString('sv-SE', { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+    const sep = day !== lastDay ? `<div class="convo-day">${esc(day.charAt(0).toUpperCase() + day.slice(1))}</div>` : '';
+    lastDay = day;
+    const att = m.attachments.length ? `<div class="att">📎 ${m.attachments.map((a) => esc(a.name || a.type)).join(', ')}</div>` : '';
+    const text = m.text ? esc(m.text) : (m.type === 'INVITATION' ? '<em>Connect-förfrågan</em>' : '');
+    return `${sep}<div class="msg ${m.isMe ? 'me' : 'them'}"><div class="bubble">${text}${att}</div>
+      <div class="meta">${m.isMe ? 'Du' : esc(m.sender)} · ${d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })}</div></div>`;
+  }).join('');
+  const older = cv.nextCursor ? `<div class="convo-older"><button id="convo-older" class="link small" ${cv.loadingOlder ? 'disabled' : ''}>${cv.loadingOlder ? 'Hämtar…' : 'Visa äldre meddelanden'}</button></div>` : '';
+  box.innerHTML = older + items;
+  $('#convo-older')?.addEventListener('click', () => loadConversation({ older: true }));
+  if (!cv.loadingOlder && !cv.keepScroll) box.scrollTop = box.scrollHeight;
 }
 
 // ---------------- Lägg till / redigera person ----------------
