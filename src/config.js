@@ -6,6 +6,7 @@ const { createLinkupClient, createMockClient } = require('./linkup');
 const { createOutreachService } = require('./outreach');
 const { createConnectionsService } = require('./connections');
 const { createOutgoingService } = require('./outgoing');
+const { createActivitiesService } = require('./activities');
 
 /** Tolkar APP_USERS, t.ex. "Niklas:hemligt;Lisa:annat". */
 function parseUsers(value) {
@@ -57,7 +58,7 @@ function createUnconfiguredClient(missing) {
     e.status = 503;
     throw e;
   };
-  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, searchPeople: fail, createWebhook: fail };
+  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, getFeed: fail, getProfilePosts: fail, getProfileComments: fail, getProfileReactions: fail, searchPeople: fail, createWebhook: fail };
 }
 
 function makeContextFactory(config) {
@@ -71,8 +72,15 @@ function makeContextFactory(config) {
           : createLinkupClient({ apiKey: config.apiKey, accountId: config.accountId });
         const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays });
         const outgoing = createOutgoingService({ db, allowHttp: !process.env.VERCEL });
-        const connections = createConnectionsService({ db, linkup, onNewContacts: (ids) => outgoing.dispatch(ids) });
-        return { db, linkup, outreach, connections, outgoing };
+        const activities = createActivitiesService({ db, linkup });
+        const connections = createConnectionsService({
+          db, linkup,
+          onNewContacts: async (ids) => {
+            await activities.onNewContacts(ids).catch((err) => console.error('Automatisk bevakning:', err));
+            await outgoing.dispatch(ids);
+          },
+        });
+        return { db, linkup, outreach, connections, outgoing, activities };
       })();
       promise.catch(() => { promise = undefined; }); // nytt försök vid nästa anrop om anslutningen misslyckades
     }

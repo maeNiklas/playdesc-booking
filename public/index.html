@@ -55,6 +55,7 @@
         <div class="nav-section">Version 2</div>
         <button data-v2tab="overview" class="active"><span class="sq c-ink">Ö</span>Översikt</button>
         <button data-v2tab="newcontacts"><span class="sq c-green">NC</span>New Contacts</button>
+        <button data-v2tab="watched"><span class="sq c-purple">BK</span>Bevakade</button>
         <div class="nav-section">Inställningar</div>
         <button data-v2tab="linkedin"><span class="sq c-blue">LI</span>LinkedIn Setup</button>
         <button data-v2tab="webhooks"><span class="sq c-orange">WH</span>Webhooks</button>
@@ -84,15 +85,48 @@
           <div class="page-head row-head">
             <div>
               <h1>New Contacts</h1>
-              <p class="muted" id="nc-sub">Nya kontakter på de kopplade LinkedIn-kontona.</p>
+              <p class="muted" id="nc-sub">Nya kontakter och kontakternas aktivitet på de kopplade LinkedIn-kontona.</p>
             </div>
             <button id="nc-sync" class="primary">Hämta nya</button>
           </div>
           <div class="toolbar">
             <select id="nc-account"><option value="">Alla konton</option></select>
+            <select id="nc-kind">
+              <option value="">Allt</option>
+              <option value="new_contact">Nya kontakter</option>
+              <option value="post">Inlägg</option>
+              <option value="reshare">Delningar</option>
+              <option value="comment">Kommentarer</option>
+              <option value="reaction">Reaktioner</option>
+            </select>
           </div>
           <div id="nc-notice" class="notice"></div>
           <div id="nc-timeline" class="timeline"></div>
+        </section>
+
+        <section id="v2tab-watched" class="v2tab" hidden>
+          <div class="page-head">
+            <h1>Bevakade kontakter</h1>
+            <p class="muted">För bevakade kontakter hämtas inlägg, delningar, kommentarer och reaktioner till tidslinjen – en gång per dygn och kontakt (ca 3 credits). Övriga kontakters inlägg syns via kontonas flöde.</p>
+          </div>
+          <div class="panel wa-panel">
+            <form id="wa-form" class="row" style="margin-top:0">
+              <input id="wa-url" type="text" inputmode="url" placeholder="https://www.linkedin.com/in/namn" style="flex:1;min-width:220px">
+              <button class="primary">Bevaka</button>
+            </form>
+            <div class="row">
+              <button id="wa-mb" type="button">Lägg till alla från Meeting booked</button>
+              <button id="wa-nc" type="button">Lägg till alla nya kontakter</button>
+            </div>
+            <label style="display:flex;gap:8px;align-items:center;margin-bottom:0"><input type="checkbox" id="wa-auto" style="width:auto;margin:0"> Bevaka nya kontakter automatiskt när de dyker upp</label>
+          </div>
+          <p class="muted small" id="wa-count" style="margin:12px 0 8px"></p>
+          <div class="table-wrap">
+            <table class="grid" id="wa-table">
+              <thead><tr><th>Kontakt</th><th>Tillagd av</th><th>Senast hämtad</th><th>Aktiviteter</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </section>
 
         <section id="v2tab-webhooks" class="v2tab" hidden>

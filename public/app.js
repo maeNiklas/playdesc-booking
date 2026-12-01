@@ -109,6 +109,7 @@ function switchV2Tab(tab) {
   if (tab === 'linkedin') loadLinkedinAccounts();
   if (tab === 'newcontacts') openNewContacts();
   if (tab === 'webhooks') loadWebhooks();
+  if (tab === 'watched') loadWatched();
 }
 $$('[data-v2tab]').forEach((b) => b.addEventListener('click', () => switchV2Tab(b.dataset.v2tab)));
 
@@ -146,19 +147,28 @@ async function loadLinkedinAccounts() {
 }
 $('#li-refresh').addEventListener('click', loadLinkedinAccounts);
 
-// ---------------- Version 2: New Contacts ----------------
+// ---------------- Version 2: New Contacts (tidslinje med nya kontakter och aktiviteter) ----------------
 const nc = { syncing: false };
+const KIND_LABEL = { new_contact: 'Ny kontakt', post: 'Inlägg', reshare: 'Delning', comment: 'Kommentar', reaction: 'Reaktion', activity: 'Aktivitet' };
+const KIND_CLASS = { new_contact: 'ok', post: 'info', reshare: 'neutral', comment: 'warn', reaction: 'neutral', activity: 'neutral' };
+const REACTION_LABEL = { LIKE: 'gillar', CELEBRATE: 'hyllar', PRAISE: 'hyllar', SUPPORT: 'stöttar', APPRECIATION: 'stöttar', LOVE: 'älskar', EMPATHY: 'älskar', INSIGHTFUL: 'tycker är insiktsfullt', INTEREST: 'tycker är insiktsfullt', FUNNY: 'tycker är roligt', ENTERTAINMENT: 'tycker är roligt' };
+
 async function openNewContacts() {
   await loadNewContacts();
-  // Hämta nya automatiskt om det var mer än 10 minuter sedan (servern avgör per konto).
+  // Hämta nytt automatiskt om det var mer än 10 minuter sedan (servern avgör per konto).
   syncNewContacts({ auto: true });
 }
 async function loadNewContacts() {
   const account = $('#nc-account').value;
+  const kind = $('#nc-kind').value;
+  const qs = new URLSearchParams();
+  if (account) qs.set('account', account);
+  if (kind) qs.set('kind', kind);
   try {
-    const { items, accounts } = await api('/v2/new-contacts' + (account ? `?account=${encodeURIComponent(account)}` : ''));
+    const { items, accounts, watchedCount } = await api('/v2/new-contacts' + (qs.toString() ? '?' + qs : ''));
     nc.accounts = accounts;
-    renderNcAccounts(accounts);
+    nc.watchedCount = watchedCount;
+    renderNcAccounts(accounts, items);
     renderTimeline(items, accounts);
   } catch (err) {
     $('#nc-timeline').innerHTML = `<div class="tl-empty error">Kunde inte hämta tidslinjen: ${esc(err.message)}</div>`;
@@ -172,57 +182,134 @@ function renderNcAccounts(accounts) {
   const last = accounts.map((a) => a.last_sync_at).filter(Boolean).sort().pop();
   const total = accounts.reduce((n, a) => n + a.new_count, 0);
   $('#nc-sub').textContent = accounts.length
-    ? `${total} ${total === 1 ? 'ny kontakt' : 'nya kontakter'} på ${accounts.length} ${accounts.length === 1 ? 'konto' : 'konton'}${last ? ` · senast kontrollerat ${fmtDateTime(last)}` : ''}`
-    : 'Nya kontakter på de kopplade LinkedIn-kontona.';
-  const errors = accounts.filter((a) => a.last_error);
+    ? `${total} ${total === 1 ? 'ny kontakt' : 'nya kontakter'} på ${accounts.length} ${accounts.length === 1 ? 'konto' : 'konton'} · ${nc.watchedCount || 0} bevakade${last ? ` · senast kontrollerat ${fmtDateTime(last)}` : ''}`
+    : 'Nya kontakter och kontakternas aktivitet på de kopplade LinkedIn-kontona.';
+  const errors = accounts.filter((a) => a.last_error || a.feed_error);
   const fresh = accounts.filter((a) => a.baseline_at && !a.new_count && Date.now() - toDate(a.baseline_at) < 86400e3);
-  $('#nc-notice').innerHTML = [
-    ...errors.map((a) => `<div><span class="chip bad">Fel</span> ${esc(a.account_name || a.account_id)}: ${esc(a.last_error)}</div>`),
+  const notes = [
+    ...errors.map((a) => `<div><span class="chip bad">Fel</span> ${esc(a.account_name || a.account_id)}: ${esc(a.last_error || a.feed_error)}</div>`),
     fresh.length ? `<div>Utgångsläget är sparat för ${fresh.map((a) => esc(a.account_name || a.account_id)).join(', ')} (${fresh.reduce((n, a) => n + a.baseline_count, 0)} befintliga kontakter). Kontakter som tillkommer härefter visas i tidslinjen.</div>` : '',
-  ].join('');
+    !nc.watchedCount ? '<div>Tips: <strong>bevaka</strong> kontakter för att även se deras kommentarer och reaktioner – klicka på <em>Bevaka</em> i tidslinjen eller gå till <em>Bevakade</em>.</div>' : '',
+  ];
+  if (nc.progress) notes.unshift(`<div>${esc(nc.progress)}</div>`);
+  $('#nc-notice').innerHTML = notes.join('');
+}
+
+function tlPicture(it) {
+  const [fn, ...rest] = (it.actor_name || '?').split(' ');
+  return it.actor_picture
+    ? `<img class="tl-pic" src="${esc(it.actor_picture)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'tl-pic'}))">`
+    : avatar(fn, rest.join(' '), 'lg');
+}
+function tlLink(url, text) {
+  return url && /^https:\/\/([a-z]+\.)?linkedin\.com\//.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${text}</a>` : text;
+}
+function tlHeadline(it) {
+  const who = tlLink(it.actor_profile_url, `<strong>${esc(it.actor_name || 'Okänd')}</strong>`);
+  const author = it.post_author_name ? `${esc(it.post_author_name)}s inlägg` : 'ett inlägg';
+  switch (it.kind) {
+    case 'new_contact': return `${who} är ny kontakt till ${esc(it.account_name || it.account_id)}`;
+    case 'post': return `${who} publicerade ett inlägg`;
+    case 'reshare': return `${who} delade ${author === 'ett inlägg' ? 'ett inlägg' : author}`;
+    case 'comment': return `${who} kommenterade ${author}`;
+    case 'reaction': return `${who} ${REACTION_LABEL[it.reaction_type] || 'reagerade på'} ${it.header === 'comment' ? 'en kommentar på ' + author : author}`;
+    default: return `${who} ${esc(it.header || 'var aktiv')}`;
+  }
+}
+function tlBody(it) {
+  const parts = [];
+  if (it.kind === 'new_contact') {
+    if (it.actor_headline) parts.push(`<div class="tl-title">${esc(it.actor_headline)}</div>`);
+    return parts.join('');
+  }
+  if (it.text) parts.push(`<div class="tl-text">${esc(it.text)}</div>`);
+  if (it.post_text && it.kind !== 'post') parts.push(`<blockquote class="tl-quote">${it.post_author_name ? `<strong>${esc(it.post_author_name)}:</strong> ` : ''}${esc(it.post_text)}</blockquote>`);
+  return parts.join('');
 }
 function renderTimeline(items, accounts) {
   const box = $('#nc-timeline');
   if (!items.length) {
-    box.innerHTML = `<div class="tl-empty">${accounts.length ? 'Inga nya kontakter än. Nya kontakter dyker upp här när de upptäcks.' : 'Klicka på <strong>Hämta nya</strong> för att börja bevaka de kopplade LinkedIn-kontona.'}</div>`;
+    box.innerHTML = `<div class="tl-empty">${accounts.length ? 'Inget här än. Nya kontakter och aktiviteter dyker upp när de upptäcks.' : 'Klicka på <strong>Hämta nya</strong> för att börja bevaka de kopplade LinkedIn-kontona.'}</div>`;
     return;
   }
   const today = new Date().toDateString();
   const yesterday = new Date(Date.now() - 86400e3).toDateString();
   const groups = [];
   for (const it of items) {
-    const d = toDate(it.detected_at);
+    const d = toDate(it.at);
     const key = d.toDateString();
-    const label = key === today ? 'Idag' : key === yesterday ? 'Igår' : d.toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long' });
+    const label = key === today ? 'Idag' : key === yesterday ? 'Igår' : d.toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
     if (!groups.length || groups.at(-1).key !== key) groups.push({ key, label, items: [] });
     groups.at(-1).items.push(it);
   }
   box.innerHTML = groups.map((g) => `<div class="tl-day">${esc(g.label)}</div><div class="tl-list">${g.items.map((it) => {
-    const [fn, ...rest] = (it.name || '?').split(' ');
-    const pic = it.profile_picture ? `<img class="tl-pic" src="${esc(it.profile_picture)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'tl-pic'}))">` : avatar(fn, rest.join(' '), 'lg');
-    const url = it.profile_url.startsWith('http') ? it.profile_url : '';
-    return `<div class="tl-item ${it.source === 'webhook' ? 'webhook' : ''}">
-      ${pic}
+    const d = toDate(it.at);
+    const time = it.approx ? 'ca' : d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
+    const src = it.kind === 'new_contact'
+      ? (it.source === 'webhook' ? '<span class="chip ok">Accepterade förfrågan</span>' : '')
+      : it.source === 'feed' ? `<span class="chip neutral">I flödet · ${esc(it.account_name || '')}</span>` : '<span class="chip neutral">Bevakad kontakt</span>';
+    const watchBtn = it.actor_profile_url && /\/in\//.test(it.actor_profile_url)
+      ? (it.watched ? '<span class="chip info">Bevakas</span>' : `<button class="link small" data-watch="${esc(it.actor_profile_url)}" data-wname="${esc(it.actor_name || '')}" data-whead="${esc(it.actor_headline || '')}" data-wpic="${esc(it.actor_picture || '')}">Bevaka</button>`)
+      : '';
+    const open = it.post_url ? tlLink(it.post_url, 'Visa på LinkedIn') : '';
+    return `<div class="tl-item k-${esc(it.kind)} ${it.source === 'webhook' ? 'webhook' : ''}">
+      ${tlPicture(it)}
       <div class="tl-body">
-        <div class="tl-name">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(it.name || 'Okänd')}</a>` : esc(it.name || 'Okänd')}</div>
-        <div class="tl-title">${esc(it.job_title)}</div>
-        <div class="tl-meta"><span class="chip neutral">Ny kontakt till ${esc(it.account_name || it.account_id)}</span>${it.source === 'webhook' ? '<span class="chip ok">Accepterade förfrågan</span>' : ''}</div>
+        <div class="tl-head">${tlHeadline(it)}</div>
+        ${tlBody(it)}
+        <div class="tl-meta"><span class="chip ${KIND_CLASS[it.kind] || 'neutral'}">${KIND_LABEL[it.kind] || it.kind}</span>${src}${open ? `<span class="small">${open}</span>` : ''}${watchBtn}</div>
       </div>
-      <div class="tl-time" title="Tidpunkt då kontakten upptäcktes">${toDate(it.detected_at).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })}</div>
+      <div class="tl-time" title="${it.approx ? 'Ungefärlig tid – LinkedIn anger bara antal dagar sedan' : it.kind === 'new_contact' ? 'Tidpunkt då kontakten upptäcktes' : ''}">${time}</div>
     </div>`;
   }).join('')}</div>`).join('');
+  $$('[data-watch]', box).forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      await api('/v2/watched', { body: { profile_url: b.dataset.watch, name: b.dataset.wname, headline: b.dataset.whead, picture: b.dataset.wpic } });
+      toast(`${b.dataset.wname || 'Kontakten'} bevakas nu – aktiviteten hämtas strax`);
+      scanWatchedLoop();
+    } catch (err) { toast(err.message, true); b.disabled = false; }
+  }));
 }
+
+/** Går igenom bevakade kontakter i omgångar så länge sidan är öppen. */
+async function scanWatchedLoop(first) {
+  if (nc.scanning) return;
+  nc.scanning = true;
+  let r = first || null;
+  let rounds = 0;
+  try {
+    while (rounds < 40) {
+      if (!r) r = await api('/v2/watched/scan', { body: {} });
+      rounds++;
+      if (!r.remaining || !r.scanned) break;
+      nc.progress = `Hämtar aktivitet för bevakade kontakter … ${r.remaining} kvar`;
+      await loadNewContacts();
+      r = null;
+    }
+  } catch (err) { toast(err.message, true); }
+  nc.progress = null;
+  nc.scanning = false;
+  await loadNewContacts();
+}
+
 async function syncNewContacts({ auto = false } = {}) {
   if (nc.syncing) return;
   nc.syncing = true;
   const btn = $('#nc-sync');
   btn.disabled = true; btn.textContent = 'Hämtar…';
   try {
-    const { results } = await api('/v2/new-contacts/sync', { body: { ifStale: auto } });
+    const { results, feeds, watched } = await api('/v2/new-contacts/sync', { body: { ifStale: auto } });
     const added = results.reduce((n, r) => n + (r.added || 0), 0);
+    const acts = (feeds || []).reduce((n, r) => n + (r.added || 0), 0) + (watched?.added || 0);
     const failed = results.filter((r) => r.error);
-    if (!auto || added) toast(failed.length ? `Fel för ${failed.length} konto: ${failed[0].error}` : added ? `${added} ${added === 1 ? 'ny kontakt' : 'nya kontakter'}` : 'Inga nya kontakter', !!failed.length);
+    if (!auto || added || acts) {
+      const msg = failed.length ? `Fel för ${failed.length} konto: ${failed[0].error}`
+        : [added ? `${added} ${added === 1 ? 'ny kontakt' : 'nya kontakter'}` : '', acts ? `${acts} ${acts === 1 ? 'ny aktivitet' : 'nya aktiviteter'}` : ''].filter(Boolean).join(' och ') || 'Inget nytt';
+      toast(msg, !!failed.length);
+    }
     await loadNewContacts();
+    if (watched && watched.remaining && watched.scanned) scanWatchedLoop();
   } catch (err) {
     if (!auto) toast(err.message, true);
   }
@@ -231,6 +318,57 @@ async function syncNewContacts({ auto = false } = {}) {
 }
 $('#nc-sync').addEventListener('click', () => syncNewContacts());
 $('#nc-account').addEventListener('change', loadNewContacts);
+$('#nc-kind').addEventListener('change', loadNewContacts);
+
+// ---------------- Version 2: Bevakade kontakter ----------------
+async function loadWatched() {
+  try {
+    const { watched, autoWatch, meetingBookedCount } = await api('/v2/watched');
+    $('#wa-auto').checked = autoWatch;
+    $('#wa-mb').textContent = `Lägg till alla från Meeting booked (${meetingBookedCount})`;
+    $('#wa-count').textContent = `${watched.length} ${watched.length === 1 ? 'kontakt bevakas' : 'kontakter bevakas'} · ca ${watched.length * 3} credits per dygn`;
+    $('#wa-table tbody').innerHTML = watched.map((w) => {
+      const [fn, ...rest] = (w.name || '?').split(' ');
+      return `<tr>
+        <td><div class="name">${avatar(fn, rest.join(' '))}<div>${tlLink(w.profile_url, esc(w.name || w.profile_url))}<div class="muted small">${esc(w.headline)}</div></div></div></td>
+        <td class="muted small">${esc(w.added_by)}<div>${fmtDateTime(w.added_at)}</div></td>
+        <td>${w.last_scan_at ? fmtDateTime(w.last_scan_at) : '<span class="chip neutral">Väntar</span>'}${w.last_error ? `<div class="small error">${esc(w.last_error)}</div>` : ''}</td>
+        <td>${w.activity_count}</td>
+        <td><div class="actions"><button data-unwatch="${w.id}" class="danger">Sluta bevaka</button></div></td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="5" class="empty-row">Inga bevakade kontakter ännu.</td></tr>';
+    $$('[data-unwatch]').forEach((b) => b.addEventListener('click', async () => {
+      try { await api('/v2/watched/' + b.dataset.unwatch, { method: 'DELETE' }); } catch (err) { toast(err.message, true); }
+      loadWatched();
+    }));
+  } catch (err) {
+    $('#wa-table tbody').innerHTML = `<tr><td colspan="5" class="empty-row error">${esc(err.message)}</td></tr>`;
+  }
+}
+async function addWatched(body, msg) {
+  try {
+    const r = await api('/v2/watched', { body });
+    toast(r.added ? `${r.added} ${msg}` : 'Inga nya – de bevakas redan');
+    loadWatched();
+    if (r.added) scanWatchedLoop().then(loadWatched);
+  } catch (err) { toast(err.message, true); }
+}
+$('#wa-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const url = $('#wa-url').value.trim();
+  if (!url) return;
+  $('#wa-url').value = '';
+  addWatched({ profile_url: url }, 'kontakt bevakas nu');
+});
+$('#wa-mb').addEventListener('click', () => {
+  if (!confirm('Bevaka alla kontakter med LinkedIn-profil från Meeting booked? Det kostar ca 3 credits per kontakt och dygn.')) return;
+  addWatched({ from: 'meeting_booked' }, 'kontakter bevakas nu');
+});
+$('#wa-nc').addEventListener('click', () => addWatched({ from: 'new_contacts' }, 'kontakter bevakas nu'));
+$('#wa-auto').addEventListener('change', async (e) => {
+  try { await api('/v2/watched/settings', { method: 'PUT', body: { autoWatch: e.target.checked } }); toast(e.target.checked ? 'Nya kontakter bevakas automatiskt' : 'Automatisk bevakning avstängd'); }
+  catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+});
 
 // ---------------- Version 2: Webhooks ----------------
 const wh = { hooks: [], accounts: null };

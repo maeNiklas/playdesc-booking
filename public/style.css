@@ -119,6 +119,17 @@ button.block { width: 100%; padding: 9px; margin-top: 6px; }
 .tl-title { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
 .tl-meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; font-size: 12px; color: var(--muted); }
 .tl-time { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.tl-head { line-height: 1.4; }
+.tl-head a { color: inherit; text-decoration: none; }
+.tl-head a:hover { text-decoration: underline; }
+.tl-text { margin-top: 4px; font-size: 13.5px; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.tl-quote { margin: 6px 0 0; padding: 6px 10px; border-left: 3px solid var(--border-strong); background: var(--sidebar); border-radius: 0 6px 6px 0; font-size: 12.5px; color: #4b5563; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tl-meta a { color: var(--sky-strong); }
+.tl-item.k-post::before { background: #2563eb; }
+.tl-item.k-reshare::before { background: #94a3b8; }
+.tl-item.k-comment::before { background: #f59e0b; }
+.tl-item.k-reaction::before { background: #db2777; }
+.wa-panel .row:last-of-type { margin-bottom: 10px; }
 .tl-empty { text-align: center; padding: 40px 16px; color: var(--muted); border: 1px dashed var(--border-strong); border-radius: var(--radius); }
 
 /* Webhooks */

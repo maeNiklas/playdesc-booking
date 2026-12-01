@@ -45,6 +45,12 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     if (ctx.connections) {
       try { r.newContacts = await ctx.connections.syncAll(); } catch (err) { r.newContactsError = err.message; }
     }
+    if (ctx.activities && ctx.connections) {
+      try {
+        r.feeds = await ctx.activities.syncFeeds(await ctx.connections.linkedinAccounts());
+        r.watched = await ctx.activities.scanWatched({ maxContacts: 8, timeBudgetMs: 30000 });
+      } catch (err) { r.activitiesError = err.message; }
+    }
     if (ctx.outgoing) {
       try { r.webhooks = await ctx.outgoing.deliverPending(); } catch (err) { r.webhooksError = err.message; }
     }
@@ -189,17 +195,68 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
 
   // ---------- Version 2: New Contacts (bara administratörer) ----------
   app.get('/api/v2/new-contacts', requireAdmin, wrap(async (req, res) => {
-    const { connections } = await getCtx();
+    const { connections, activities } = await getCtx();
     const accountId = req.query.account ? String(req.query.account).slice(0, 100) : undefined;
-    res.json(await connections.timeline({ accountId, limit: req.query.limit }));
+    const kind = ['new_contact', 'post', 'reshare', 'comment', 'reaction', 'activity'].includes(req.query.kind) ? req.query.kind : undefined;
+    const { accounts } = await connections.timeline({ accountId, limit: 1 });
+    const items = await activities.timeline({ accountId, kind, limit: req.query.limit });
+    const watch = await activities.listWatched();
+    res.json({ items, accounts, watchedCount: watch.watched.length, autoWatch: watch.autoWatch });
   }));
 
   app.post('/api/v2/new-contacts/sync', requireAdmin, wrap(async (req, res) => {
     const { connections, outgoing } = await getCtx();
-    const results = await connections.syncAll({ ifStale: !!(req.body && req.body.ifStale) });
+    const ifStale = !!(req.body && req.body.ifStale);
+    const results = await connections.syncAll({ ifStale });
+    const { activities } = await getCtx();
+    let feeds = [], watched = null;
+    try {
+      feeds = await activities.syncFeeds(await connections.linkedinAccounts(), { ifStale });
+      watched = await activities.scanWatched({ maxContacts: 5, timeBudgetMs: 25000 });
+    } catch (err) { console.error('Aktiviteter:', err); }
     // Passa på att skicka om webhook-leveranser som misslyckats tidigare.
     try { await outgoing.deliverPending(); } catch (err) { console.error('Webhook-leveranser:', err); }
-    res.json({ results });
+    res.json({ results, feeds, watched });
+  }));
+
+  // Fortsätt gå igenom bevakade kontakter (anropas upprepat av sidan tills inga återstår).
+  app.post('/api/v2/watched/scan', requireAdmin, wrap(async (req, res) => {
+    const { activities } = await getCtx();
+    res.json(await activities.scanWatched({ maxContacts: 5, timeBudgetMs: 25000 }));
+  }));
+
+  // ---------- Version 2: bevakade kontakter (bara administratörer) ----------
+  app.get('/api/v2/watched', requireAdmin, wrap(async (req, res) => {
+    const { activities, db } = await getCtx();
+    const { n } = await db.get('SELECT COUNT(*)::int AS n FROM contacts WHERE linkedin_url IS NOT NULL');
+    res.json({ ...(await activities.listWatched()), meetingBookedCount: n });
+  }));
+  app.post('/api/v2/watched', requireAdmin, wrap(async (req, res) => {
+    const { activities, db } = await getCtx();
+    const b = req.body || {};
+    let list = [];
+    if (b.from === 'meeting_booked') {
+      list = (await db.all('SELECT first_name, last_name, title, linkedin_url FROM contacts WHERE linkedin_url IS NOT NULL'))
+        .map((c) => ({ profile_url: c.linkedin_url, name: `${c.first_name} ${c.last_name}`.trim(), headline: c.title }));
+    } else if (b.from === 'new_contacts') {
+      list = await db.all('SELECT name, profile_url, job_title AS headline, profile_picture AS picture FROM linkedin_connections WHERE NOT baseline');
+    } else {
+      const url = normalizeLinkedinUrl(b.profile_url);
+      if (!url) throw httpError(400, 'Ogiltig LinkedIn-URL. Den ska se ut som https://www.linkedin.com/in/namn');
+      list = [{ profile_url: url, name: b.name || url.split('/in/')[1], headline: b.headline, picture: b.picture }];
+    }
+    const added = await activities.addWatched(list, { addedBy: req.user });
+    res.json({ added });
+  }));
+  app.delete('/api/v2/watched/:id', requireAdmin, wrap(async (req, res) => {
+    const { activities } = await getCtx();
+    await activities.removeWatched(toId(req.params.id));
+    res.json({ ok: true });
+  }));
+  app.put('/api/v2/watched/settings', requireAdmin, wrap(async (req, res) => {
+    const { activities } = await getCtx();
+    await activities.setAutoWatch(!!(req.body && req.body.autoWatch));
+    res.json({ autoWatch: await activities.getAutoWatch() });
   }));
 
   // ---------- Version 2: utgående webhooks (bara administratörer) ----------

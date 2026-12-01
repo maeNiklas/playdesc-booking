@@ -74,6 +74,26 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
       const data = await call('network', null, null, { account_id: forAccountId, action: 'list_connections', params: { count, offset } });
       return { connections: data.connections || [], hasMore: !!data.pagination?.has_more, total: data.total_available_results ?? null };
     },
+    /** Kontots hemflöde. 1 credit per 10 poster. */
+    async getFeed(forAccountId, { count = 30 } = {}) {
+      const data = await call('content', null, null, { account_id: forAccountId, action: 'get_feed', params: { count } });
+      return data.Feed || data.feed || data.posts || [];
+    },
+    /** En persons inlägg; med includeReshares även delningar och inlägg hen gillat/kommenterat. 1 credit per 10. */
+    async getProfilePosts(forAccountId, profileUrl, { count = 10, includeReshares = true } = {}) {
+      const data = await call('profiles', null, null, { account_id: forAccountId, action: 'get_posts', params: { profile_url: profileUrl, count, include_reshares: includeReshares } });
+      return data.posts || [];
+    },
+    /** Kommentarer en person skrivit. 1 credit per 10. */
+    async getProfileComments(forAccountId, profileUrl, { count = 10 } = {}) {
+      const data = await call('profiles', null, null, { account_id: forAccountId, action: 'get_comments', params: { profile_url: profileUrl, count } });
+      return data.comments || [];
+    },
+    /** Reaktioner en person gjort. 1 credit per 10. */
+    async getProfileReactions(forAccountId, profileUrl, { count = 10 } = {}) {
+      const data = await call('profiles', null, null, { account_id: forAccountId, action: 'get_reactions', params: { profile_url: profileUrl, count } });
+      return data.reactions || [];
+    },
     /** Alla konton (LinkedIn, e-post, WhatsApp …) som är kopplade till API-nyckeln. Gratis anrop. */
     async listAccounts() {
       const data = await get('/accounts?count=500');
@@ -176,6 +196,37 @@ function createMockClient({ log = console.log } = {}) {
       }
       mockCalls[forAccountId] = (mockCalls[forAccountId] || 0) + 1;
       return { connections: list.slice(offset, offset + count), hasMore: offset + count < list.length, total: list.length };
+    },
+    async getFeed(forAccountId) {
+      const now = Date.now();
+      const id = (minsAgo) => (BigInt(now - minsAgo * 60000) << 22n).toString();
+      return [
+        { type: 'regular', actor: { name: 'Sara Lind', description: 'VD på Nordbyte AB', image_url: '', profile_url: 'https://www.linkedin.com/in/sara-lind' },
+          commentary: 'Stolt över teamet – vi har precis lanserat vår nya plattform! 🚀', reshared: false, url: `https://www.linkedin.com/posts/sara-lind_lansering-activity-${id(45)}-abcd`, content: { type: 'image' } },
+        { type: 'reshared', actor: { name: 'Johan Ek', description: 'CFO, Greenline', image_url: '', profile_url: 'https://www.linkedin.com/in/johan-ek' },
+          commentary: 'Läsvärt om hållbar finansiering.', reshared: true, url: `https://www.linkedin.com/posts/greenline_finans-activity-${id(200)}-efgh` },
+        { type: 'sponsored', actor: { name: 'Annonsör', profile_url: 'https://www.linkedin.com/company/annons' }, commentary: 'Köp!', url: 'https://www.linkedin.com/posts/x' },
+        { type: 'regular', actor: { name: 'Företagssida AB', profile_url: 'https://www.linkedin.com/company/foretag' }, commentary: 'Vi anställer', url: `https://www.linkedin.com/posts/f-activity-${id(30)}-x` },
+      ].map((x) => ({ ...x, _account: forAccountId }));
+    },
+    async getProfilePosts(forAccountId, profileUrl) {
+      const now = Date.now();
+      const id = (h) => (BigInt(now - h * 3600e3) << 22n).toString();
+      const slug = profileUrl.split('/in/')[1] || 'kontakt';
+      return [
+        { activity_id: id(5), shareUrl: `https://www.linkedin.com/posts/${slug}_activity-${id(5)}-a`, text: 'Spännande dag på Nordic Sales Summit idag!',
+          actor_name: 'Bevakad Kontakt', actor_description: 'Säljchef', actor_profile_url: profileUrl, created_time: Math.floor((now - 5 * 3600e3) / 1000), is_reshare: false },
+        { activity_id: id(30), shareUrl: `https://www.linkedin.com/posts/annan_activity-${id(30)}-b`, text: 'Fem lärdomar från vårt första år.',
+          actor_name: 'Maja Holm', actor_profile_url: 'https://www.linkedin.com/in/maja-holm', activity_header: 'Bevakad Kontakt likes this', is_reshare: false },
+      ];
+    },
+    async getProfileComments(forAccountId, profileUrl) {
+      return [{ comment_urn: `urn:li:comment:(ugcPost:1,${profileUrl.length})`, comment_content: 'Grattis, välförtjänt!', created_time: Date.now() - 26 * 3600e3,
+        commenter: { name: 'Bevakad Kontakt', profile_url: profileUrl }, post: { url: 'https://www.linkedin.com/feed/update/urn:li:ugcPost:1', content: 'Jag har fått nytt jobb!', author: { name: 'Erik Berg' } } }];
+    },
+    async getProfileReactions(forAccountId, profileUrl) {
+      return [{ reaction_id: `urn:li:fsd_update:(urn:li:activity:2,${profileUrl.length})`, reaction_type: 'CELEBRATE', reaction_target: 'POST', reaction_time_days: 2,
+        reactor: { name: 'Bevakad Kontakt', profile_url: profileUrl }, post: { url: 'https://www.linkedin.com/feed/update/urn:li:ugcPost:2', content: 'Vi har fått en ny investering!', author: { name: 'Ida Strand' } } }];
     },
     async listAccounts() {
       return {

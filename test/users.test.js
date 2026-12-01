@@ -7,6 +7,7 @@ const { createMockClient } = require('../src/linkup');
 const { createOutreachService } = require('../src/outreach');
 const { createConnectionsService } = require('../src/connections');
 const { createOutgoingService } = require('../src/outgoing');
+const { createActivitiesService } = require('../src/activities');
 const { hashPassword, verifyPassword } = require('../src/users');
 
 test('lösenordshash', () => {
@@ -21,7 +22,8 @@ async function startServer() {
   const db = await openDb();
   const linkup = createMockClient({ log: () => {} });
   const ctx = { db, linkup, outreach: createOutreachService({ db, linkup, log: () => {} }), connections: null, outgoing: createOutgoingService({ db, allowHttp: true, log: () => {} }) };
-  ctx.connections = createConnectionsService({ db, linkup, onNewContacts: (ids) => ctx.outgoing.dispatch(ids), log: () => {} });
+  ctx.activities = createActivitiesService({ db, linkup, log: () => {} });
+  ctx.connections = createConnectionsService({ db, linkup, onNewContacts: async (ids) => { await ctx.activities.onNewContacts(ids); await ctx.outgoing.dispatch(ids); }, log: () => {} });
   const app = createApp({ getCtx: async () => ctx, users: [{ name: 'Niklas', password: 'adminpass' }], sessionSecret: 's', serveStatic: false });
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, r));
@@ -113,11 +115,12 @@ test('New Contacts: bara administratörer, och sync + tidslinje via API:t', asyn
     let r = await call('/api/v2/new-contacts/sync', { cookie: admin, body: {} });
     assert.equal(r.status, 200);
     assert.equal(r.body.results[0].baseline, 5); // mock-account: 5 befintliga = utgångsläge
-    assert.equal((await call('/api/v2/new-contacts', { cookie: admin })).body.items.length, 0);
+    assert.equal((await call('/api/v2/new-contacts?kind=new_contact', { cookie: admin })).body.items.length, 0);
     r = await call('/api/v2/new-contacts/sync', { cookie: admin, body: {} });
     assert.equal(r.body.results[0].added, 1);
-    const tl = (await call('/api/v2/new-contacts', { cookie: admin })).body;
+    const tl = (await call('/api/v2/new-contacts?kind=new_contact', { cookie: admin })).body;
     assert.equal(tl.items.length, 1);
+    assert.equal(tl.items[0].kind, 'new_contact');
     assert.equal(tl.accounts[0].new_count, 1);
     // ifStale: hoppar över konton som nyss hämtats
     assert.equal((await call('/api/v2/new-contacts/sync', { cookie: admin, body: { ifStale: true } })).body.results.length, 0);

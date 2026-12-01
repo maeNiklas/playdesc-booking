@@ -86,6 +86,50 @@ const SCHEMA = `
     last_error TEXT
   );
 
+  ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS feed_synced_at TIMESTAMPTZ;
+  ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS feed_error TEXT;
+
+  -- Version 2: kontakternas aktiviteter (flöde och bevakade kontakter)
+  CREATE TABLE IF NOT EXISTS linkedin_activities (
+    id SERIAL PRIMARY KEY,
+    activity_key TEXT NOT NULL UNIQUE,
+    -- post | reshare | comment | reaction | activity
+    type TEXT NOT NULL,
+    -- feed | watch
+    source TEXT NOT NULL,
+    account_id TEXT,
+    account_name TEXT NOT NULL DEFAULT '',
+    actor_name TEXT NOT NULL DEFAULT '',
+    actor_profile_url TEXT,
+    actor_headline TEXT NOT NULL DEFAULT '',
+    actor_picture TEXT NOT NULL DEFAULT '',
+    text TEXT,
+    post_url TEXT,
+    post_author_name TEXT,
+    post_text TEXT,
+    reaction_type TEXT,
+    header TEXT,
+    media_type TEXT,
+    occurred_at TIMESTAMPTZ,
+    occurred_approx BOOLEAN NOT NULL DEFAULT false,
+    detected_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS linkedin_activities_time ON linkedin_activities ((COALESCE(occurred_at, detected_at)) DESC);
+
+  CREATE TABLE IF NOT EXISTS watched_contacts (
+    id SERIAL PRIMARY KEY,
+    profile_url TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL DEFAULT '',
+    headline TEXT NOT NULL DEFAULT '',
+    picture TEXT NOT NULL DEFAULT '',
+    added_by TEXT NOT NULL DEFAULT '',
+    auto BOOLEAN NOT NULL DEFAULT false,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_scan_at TIMESTAMPTZ,
+    last_error TEXT,
+    activity_count INTEGER NOT NULL DEFAULT 0
+  );
+
   -- Version 2: utgående webhooks för nya kontakter
   CREATE TABLE IF NOT EXISTS outgoing_webhooks (
     id SERIAL PRIMARY KEY,
