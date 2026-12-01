@@ -5,6 +5,7 @@ const { openDb } = require('./db');
 const { createLinkupClient, createMockClient } = require('./linkup');
 const { createOutreachService } = require('./outreach');
 const { createConnectionsService } = require('./connections');
+const { createOutgoingService } = require('./outgoing');
 
 /** Tolkar APP_USERS, t.ex. "Niklas:hemligt;Lisa:annat". */
 function parseUsers(value) {
@@ -69,8 +70,9 @@ function makeContextFactory(config) {
           : config.missingLinkup.length ? createUnconfiguredClient(config.missingLinkup)
           : createLinkupClient({ apiKey: config.apiKey, accountId: config.accountId });
         const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays });
-        const connections = createConnectionsService({ db, linkup });
-        return { db, linkup, outreach, connections };
+        const outgoing = createOutgoingService({ db, allowHttp: !process.env.VERCEL });
+        const connections = createConnectionsService({ db, linkup, onNewContacts: (ids) => outgoing.dispatch(ids) });
+        return { db, linkup, outreach, connections, outgoing };
       })();
       promise.catch(() => { promise = undefined; }); // nytt försök vid nästa anrop om anslutningen misslyckades
     }

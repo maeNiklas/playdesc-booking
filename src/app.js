@@ -45,6 +45,9 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     if (ctx.connections) {
       try { r.newContacts = await ctx.connections.syncAll(); } catch (err) { r.newContactsError = err.message; }
     }
+    if (ctx.outgoing) {
+      try { r.webhooks = await ctx.outgoing.deliverPending(); } catch (err) { r.webhooksError = err.message; }
+    }
     console.log(`Schemalagd uppföljning: ${r.checked} kontrollerade, ${r.sent} skickade, ${r.expired} utgångna, ${r.errors} fel`);
     res.json(r);
   }));
@@ -192,9 +195,44 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   }));
 
   app.post('/api/v2/new-contacts/sync', requireAdmin, wrap(async (req, res) => {
-    const { connections } = await getCtx();
+    const { connections, outgoing } = await getCtx();
     const results = await connections.syncAll({ ifStale: !!(req.body && req.body.ifStale) });
+    // Passa på att skicka om webhook-leveranser som misslyckats tidigare.
+    try { await outgoing.deliverPending(); } catch (err) { console.error('Webhook-leveranser:', err); }
     res.json({ results });
+  }));
+
+  // ---------- Version 2: utgående webhooks (bara administratörer) ----------
+  app.get('/api/v2/webhooks', requireAdmin, wrap(async (req, res) => {
+    const { outgoing } = await getCtx();
+    res.json(await outgoing.list());
+  }));
+  app.post('/api/v2/webhooks', requireAdmin, wrap(async (req, res) => {
+    const { outgoing } = await getCtx();
+    const b = req.body || {};
+    res.json({ webhook: await outgoing.create({ name: b.name, url: b.url, accountId: b.account_id, enabled: b.enabled, createdBy: req.user }) });
+  }));
+  app.put('/api/v2/webhooks/:id', requireAdmin, wrap(async (req, res) => {
+    const { outgoing } = await getCtx();
+    const b = req.body || {};
+    res.json({ webhook: await outgoing.update(toId(req.params.id), { name: b.name, url: b.url, accountId: b.account_id, enabled: b.enabled }) });
+  }));
+  app.delete('/api/v2/webhooks/:id', requireAdmin, wrap(async (req, res) => {
+    const { outgoing } = await getCtx();
+    await outgoing.remove(toId(req.params.id));
+    res.json({ ok: true });
+  }));
+  app.post('/api/v2/webhooks/:id/test', requireAdmin, wrap(async (req, res) => {
+    const { outgoing } = await getCtx();
+    res.json(await outgoing.sendTest(toId(req.params.id)));
+  }));
+  app.post('/api/v2/webhooks/:id/secret', requireAdmin, wrap(async (req, res) => {
+    const { outgoing } = await getCtx();
+    res.json(await outgoing.rotateSecret(toId(req.params.id)));
+  }));
+  app.post('/api/v2/webhook-deliveries/:id/retry', requireAdmin, wrap(async (req, res) => {
+    const { outgoing } = await getCtx();
+    res.json(await outgoing.retry(toId(req.params.id)));
   }));
 
   // ---------- Användare (bara administratörer) ----------

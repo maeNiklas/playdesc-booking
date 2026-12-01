@@ -10,18 +10,24 @@ const PAGE_SIZE = 100; // 2 credits per sida
 const MAX_PAGES = 5; // högst 500 nya kontakter per konto och hämtning
 const MIN_SYNC_INTERVAL_MS = 10 * 60 * 1000; // automatisk hämtning högst var 10:e minut
 
-function createConnectionsService({ db, linkup, log = console.log }) {
+function createConnectionsService({ db, linkup, onNewContacts = async () => {}, log = console.log }) {
+  // Meddela t.ex. utgående webhooks om nya kontakter. Fel här får aldrig stoppa hämtningen.
+  async function notify(ids) {
+    if (!ids.length) return;
+    try { await onNewContacts(ids); } catch (err) { log(`Kunde inte skicka nya kontakter vidare: ${err.message}`); }
+  }
+
   const keyOf = (c) => normalizeLinkedinUrl(c.profile_url) || (c.member_urn ? `urn:${c.member_urn}` : null);
 
   async function insert(account, c, { baseline, source }) {
     const url = keyOf(c);
     if (!url) return false;
-    const n = await db.run(
+    const row = await db.get(
       `INSERT INTO linkedin_connections (account_id, account_name, profile_url, name, job_title, profile_picture, member_urn, baseline, source)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (account_id, profile_url) DO NOTHING`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (account_id, profile_url) DO NOTHING RETURNING id`,
       [account.id, account.name || '', url, c.name || '', c.job_title || '', c.profile_picture || '', c.member_urn || null, baseline, source]
     );
-    return n > 0;
+    return row ? row.id : false;
   }
 
   /** Hämtar de senaste kontakterna för ett konto och sparar de som är nya. */
@@ -29,12 +35,14 @@ function createConnectionsService({ db, linkup, log = console.log }) {
     const state = await db.get('SELECT * FROM linkedin_sync WHERE account_id = $1', [account.id]);
     const firstSync = !state || !state.baseline_at;
     let added = 0;
+    const newIds = [];
     try {
       for (let page = 0; page < (firstSync ? 1 : MAX_PAGES); page++) {
         const { connections, hasMore } = await linkup.listConnections(account.id, { count: PAGE_SIZE, offset: page * PAGE_SIZE });
         let hitKnown = false;
         for (const c of connections) {
-          if (await insert(account, c, { baseline: firstSync, source: 'sync' })) added++;
+          const id = await insert(account, c, { baseline: firstSync, source: 'sync' });
+          if (id) { added++; if (!firstSync) newIds.push(id); }
           else hitKnown = true; // listan är sorterad nyast först: allt efter en känd kontakt är äldre
           if (hitKnown && !firstSync) break;
         }
@@ -46,6 +54,7 @@ function createConnectionsService({ db, linkup, log = console.log }) {
            baseline_at = COALESCE(linkedin_sync.baseline_at, now())`,
         [account.id, account.name || '']
       );
+      await notify(newIds);
       return { accountId: account.id, name: account.name, added: firstSync ? 0 : added, baseline: firstSync ? added : 0 };
     } catch (err) {
       await db.run(
@@ -84,10 +93,13 @@ function createConnectionsService({ db, linkup, log = console.log }) {
   async function recordAccepted(accountId, accountName, newConnections = []) {
     const known = await db.get('SELECT account_name FROM linkedin_sync WHERE account_id = $1', [accountId]);
     let added = 0;
+    const newIds = [];
     for (const c of newConnections) {
       // Innan utgångsläget finns kan vi inte avgöra vad som är nytt – webhooken säger dock att de är nya.
-      if (await insert({ id: accountId, name: accountName || known?.account_name || '' }, c, { baseline: false, source: 'webhook' })) added++;
+      const id = await insert({ id: accountId, name: accountName || known?.account_name || '' }, c, { baseline: false, source: 'webhook' });
+      if (id) { added++; newIds.push(id); }
     }
+    await notify(newIds);
     return added;
   }
 

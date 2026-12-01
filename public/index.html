@@ -57,6 +57,7 @@
         <button data-v2tab="newcontacts"><span class="sq c-green">NC</span>New Contacts</button>
         <div class="nav-section">Inställningar</div>
         <button data-v2tab="linkedin"><span class="sq c-blue">LI</span>LinkedIn Setup</button>
+        <button data-v2tab="webhooks"><span class="sq c-orange">WH</span>Webhooks</button>
       </nav>
       <div class="sidebar-foot">
         <div class="me"><span class="avatar sm c-green v2-avatar"></span><span class="v2-name"></span></div>
@@ -92,6 +93,51 @@
           </div>
           <div id="nc-notice" class="notice"></div>
           <div id="nc-timeline" class="timeline"></div>
+        </section>
+
+        <section id="v2tab-webhooks" class="v2tab" hidden>
+          <div class="page-head row-head">
+            <div>
+              <h1>Webhooks</h1>
+              <p class="muted">Varje ny kontakt i New Contacts skickas som JSON (POST) till webhookarna nedan – t.ex. till Zapier, Make, n8n eller ert CRM.</p>
+            </div>
+            <button id="wh-new" class="primary">+ Ny webhook</button>
+          </div>
+          <div class="table-wrap">
+            <table class="grid" id="wh-table">
+              <thead><tr><th>Namn</th><th>Adress</th><th>Konton</th><th>Status</th><th>Leveranser</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+
+          <h3>Senaste leveranser</h3>
+          <div class="table-wrap">
+            <table class="grid" id="wh-deliveries">
+              <thead><tr><th>Tid</th><th>Kontakt</th><th>Webhook</th><th>Resultat</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+
+          <details class="panel wh-docs">
+            <summary><strong>Vad som skickas</strong> och hur mottagaren kontrollerar att det kommer från playdesc</summary>
+            <p class="small">Ett <code>POST</code>-anrop med <code>Content-Type: application/json</code> per ny kontakt:</p>
+            <pre class="code">{
+  "event": "new_contact",
+  "test": false,
+  "contact": {
+    "name": "Anna Svensson",
+    "job_title": "VD på Exempel AB",
+    "profile_url": "https://www.linkedin.com/in/anna-svensson",
+    "profile_picture": "https://media.licdn.com/…"
+  },
+  "linkedin_account": { "id": "6b07ed63…", "name": "niklas@…" },
+  "source": "detected",
+  "detected_at": "2026-12-01T13:27:00.000Z"
+}</pre>
+            <p class="small"><code>source</code> är <code>accepted_invitation</code> när personen accepterade en förfrågan från Meeting booked-kontot, annars <code>detected</code>. Testanrop har <code>"test": true</code>.</p>
+            <p class="small"><strong>Signatur:</strong> headern <code>X-Playdesc-Signature: v1=&lt;hex&gt;</code> är HMAC-SHA256 med webhookens hemliga nyckel över <code>&lt;X-Playdesc-Timestamp&gt;.&lt;rå body&gt;</code>. Kontrollen är valfri men rekommenderas.</p>
+            <p class="small"><strong>Omförsök:</strong> svarar mottagaren inte med 2xx inom 8 sekunder görs nya försök efter 1, 5, 30, 120 och 720 minuter (sammanlagt 6 försök). Försöken körs när New Contacts hämtar nya kontakter och vid den dagliga kontrollen.</p>
+          </details>
         </section>
 
         <section id="v2tab-linkedin" class="v2tab" hidden>

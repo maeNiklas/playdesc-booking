@@ -121,6 +121,14 @@ button.block { width: 100%; padding: 9px; margin-top: 6px; }
 .tl-time { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .tl-empty { text-align: center; padding: 40px 16px; color: var(--muted); border: 1px dashed var(--border-strong); border-radius: var(--radius); }
 
+/* Webhooks */
+.wh-url { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; word-break: break-all; }
+.wh-docs { margin-top: 18px; }
+.wh-docs summary { cursor: pointer; }
+pre.code { background: var(--ink); color: #e5e7eb; padding: 12px 14px; border-radius: 8px; font-size: 12.5px; overflow-x: auto; white-space: pre; }
+.secret-box { display: flex; gap: 6px; align-items: center; margin: 10px 0; }
+.secret-box input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+
 /* Ramverk: sidomeny + innehåll */
 .shell { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
 .sidebar {

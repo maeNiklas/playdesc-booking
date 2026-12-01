@@ -6,6 +6,7 @@ const { openDb } = require('../src/db');
 const { createMockClient } = require('../src/linkup');
 const { createOutreachService } = require('../src/outreach');
 const { createConnectionsService } = require('../src/connections');
+const { createOutgoingService } = require('../src/outgoing');
 const { hashPassword, verifyPassword } = require('../src/users');
 
 test('lösenordshash', () => {
@@ -19,7 +20,8 @@ test('lösenordshash', () => {
 async function startServer() {
   const db = await openDb();
   const linkup = createMockClient({ log: () => {} });
-  const ctx = { db, linkup, outreach: createOutreachService({ db, linkup, log: () => {} }), connections: createConnectionsService({ db, linkup, log: () => {} }) };
+  const ctx = { db, linkup, outreach: createOutreachService({ db, linkup, log: () => {} }), connections: null, outgoing: createOutgoingService({ db, allowHttp: true, log: () => {} }) };
+  ctx.connections = createConnectionsService({ db, linkup, onNewContacts: (ids) => ctx.outgoing.dispatch(ids), log: () => {} });
   const app = createApp({ getCtx: async () => ctx, users: [{ name: 'Niklas', password: 'adminpass' }], sessionSecret: 's', serveStatic: false });
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, r));
@@ -125,5 +127,31 @@ test('New Contacts: bara administratörer, och sync + tidslinje via API:t', asyn
     assert.equal((await call('/api/v2/new-contacts/sync', { cookie: bo, body: {} })).status, 403);
   } finally {
     server.close();
+  }
+});
+
+test('Webhooks: bara administratörer, https krävs i drift, test-anrop', async () => {
+  const { server, call, login } = await startServer();
+  const got = [];
+  const receiver = http.createServer((req, res) => { let b = ''; req.on('data', (d) => (b += d)); req.on('end', () => { got.push(JSON.parse(b)); res.end('ok'); }); });
+  await new Promise((r) => receiver.listen(0, r));
+  try {
+    const admin = await login('Niklas', 'adminpass');
+    assert.equal((await call('/api/v2/webhooks', { cookie: admin, body: { name: 'X', url: 'inte en url' } })).status, 400);
+    const created = await call('/api/v2/webhooks', { cookie: admin, body: { name: 'CRM', url: `http://localhost:${receiver.address().port}/hook` } });
+    assert.equal(created.status, 200);
+    assert.match(created.body.webhook.secret, /^whsec_/);
+    const t = await call(`/api/v2/webhooks/${created.body.webhook.id}/test`, { cookie: admin, body: {} });
+    assert.equal(t.body.ok, true);
+    assert.equal(got[0].test, true);
+    assert.equal(got[0].event, 'new_contact');
+    const list = (await call('/api/v2/webhooks', { cookie: admin })).body;
+    assert.equal(list.webhooks.length, 1);
+    assert.equal(list.webhooks[0].secret, undefined, 'hemligheten visas inte i listan');
+    await call('/api/users', { cookie: admin, body: { name: 'Bo', password: 'boslosen1' } });
+    const bo = await login('Bo', 'boslosen1');
+    assert.equal((await call('/api/v2/webhooks', { cookie: bo })).status, 403);
+  } finally {
+    server.close(); receiver.close();
   }
 });

@@ -108,6 +108,7 @@ function switchV2Tab(tab) {
   try { sessionStorage.setItem('pd_v2tab', tab); } catch { /* ignoreras */ }
   if (tab === 'linkedin') loadLinkedinAccounts();
   if (tab === 'newcontacts') openNewContacts();
+  if (tab === 'webhooks') loadWebhooks();
 }
 $$('[data-v2tab]').forEach((b) => b.addEventListener('click', () => switchV2Tab(b.dataset.v2tab)));
 
@@ -230,6 +231,111 @@ async function syncNewContacts({ auto = false } = {}) {
 }
 $('#nc-sync').addEventListener('click', () => syncNewContacts());
 $('#nc-account').addEventListener('change', loadNewContacts);
+
+// ---------------- Version 2: Webhooks ----------------
+const wh = { hooks: [], accounts: null };
+const DELIVERY_STATUS = { sent: ['Levererad', 'ok'], pending: ['Köad', 'neutral'], sending: ['Skickas', 'info'], retrying: ['Försöker igen', 'warn'], failed: ['Misslyckades', 'bad'] };
+async function whAccounts() {
+  if (wh.accounts) return wh.accounts;
+  try { wh.accounts = (await api('/v2/linkedin/accounts')).accounts.filter((a) => a.platform === 'linkedin'); } catch { wh.accounts = []; }
+  return wh.accounts;
+}
+async function loadWebhooks() {
+  try {
+    const [{ webhooks, deliveries }, accounts] = await Promise.all([api('/v2/webhooks'), whAccounts()]);
+    wh.hooks = webhooks;
+    const accName = (id) => (accounts.find((a) => a.id === id) || {}).name || id;
+    $('#wh-table tbody').innerHTML = webhooks.map((w) => `<tr>
+      <td><div class="name"><span class="sq c-orange">WH</span>${esc(w.name)}</div></td>
+      <td class="wh-url">${esc(w.url)}</td>
+      <td>${w.account_id ? esc(accName(w.account_id)) : '<span class="muted">Alla konton</span>'}</td>
+      <td>${w.enabled ? '<span class="chip ok">Aktiv</span>' : '<span class="chip neutral">Pausad</span>'}</td>
+      <td class="small">${w.sent_count} levererade${w.pending_count ? ` · <span class="chip warn">${w.pending_count} väntar</span>` : ''}${w.failed_count ? ` · <span class="chip bad">${w.failed_count} misslyckade</span>` : ''}</td>
+      <td><div class="actions"><button data-whtest="${w.id}">Testa</button><button data-whedit="${w.id}">Redigera</button><button data-whdel="${w.id}" class="danger">Ta bort</button></div></td>
+    </tr>`).join('') || '<tr><td colspan="6" class="empty-row">Inga webhooks ännu. Klicka på <strong>+ Ny webhook</strong> för att lägga till en adress.</td></tr>';
+    $('#wh-deliveries tbody').innerHTML = deliveries.map((d) => {
+      const [lbl, cls] = DELIVERY_STATUS[d.status] || [d.status, 'neutral'];
+      return `<tr>
+        <td class="muted">${fmtDateTime(d.delivered_at || d.created_at)}</td>
+        <td>${esc(d.contact_name)}</td>
+        <td>${esc(d.webhook_name)}</td>
+        <td><span class="chip ${cls}">${lbl}</span>${d.attempts > 1 ? ` <span class="muted small">${d.attempts} försök</span>` : ''}${d.error ? `<div class="muted small">${esc(d.error)}</div>` : ''}${d.status === 'retrying' && d.next_attempt_at ? `<div class="muted small">Nästa försök tidigast ${fmtDateTime(d.next_attempt_at)}</div>` : ''}</td>
+        <td>${['failed', 'retrying'].includes(d.status) ? `<button data-whretry="${d.id}" class="small">Skicka igen</button>` : ''}</td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="5" class="empty-row">Inga leveranser ännu. Nya kontakter skickas hit när de dyker upp i New Contacts.</td></tr>';
+    $$('[data-whtest]').forEach((b) => b.addEventListener('click', () => testWebhook(b.dataset.whtest, b)));
+    $$('[data-whedit]').forEach((b) => b.addEventListener('click', () => webhookDialog(wh.hooks.find((w) => w.id == b.dataset.whedit))));
+    $$('[data-whdel]').forEach((b) => b.addEventListener('click', async () => {
+      const w = wh.hooks.find((x) => x.id == b.dataset.whdel);
+      if (!confirm(`Ta bort webhooken "${w.name}"? Inga fler kontakter skickas dit.`)) return;
+      try { await api('/v2/webhooks/' + w.id, { method: 'DELETE' }); toast('Webhooken är borttagen'); } catch (err) { toast(err.message, true); }
+      loadWebhooks();
+    }));
+    $$('[data-whretry]').forEach((b) => b.addEventListener('click', async () => {
+      b.disabled = true;
+      try { const r = await api(`/v2/webhook-deliveries/${b.dataset.whretry}/retry`, { body: {} }); toast(r.sent ? 'Levererad' : 'Misslyckades igen', !r.sent); } catch (err) { toast(err.message, true); }
+      loadWebhooks();
+    }));
+  } catch (err) {
+    $('#wh-table tbody').innerHTML = `<tr><td colspan="6" class="empty-row error">Kunde inte hämta webhooks: ${esc(err.message)}</td></tr>`;
+  }
+}
+async function testWebhook(id, btn) {
+  btn.disabled = true; btn.textContent = 'Skickar…';
+  try {
+    const r = await api(`/v2/webhooks/${id}/test`, { body: {} });
+    toast(r.ok ? `Testanropet gick fram (HTTP ${r.status})` : `Testanropet misslyckades: ${r.status ? 'HTTP ' + r.status + ' ' : ''}${r.response || ''}`, !r.ok);
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false; btn.textContent = 'Testa';
+}
+async function webhookDialog(w) {
+  const accounts = await whAccounts();
+  const d = $('#dialog');
+  const f = $('#dialog-form');
+  const isNew = !w;
+  w = w || { name: '', url: '', account_id: null, enabled: true };
+  f.innerHTML = `<h2>${isNew ? 'Ny webhook' : 'Redigera webhook'}</h2>
+    <label>Namn <input name="name" maxlength="80" value="${esc(w.name)}" placeholder="T.ex. Zapier eller HubSpot"></label>
+    <label>Adress (https) <input name="url" type="url" required value="${esc(w.url)}" placeholder="https://hooks.zapier.com/hooks/catch/…"></label>
+    <label>Skicka nya kontakter från <select name="account_id">
+      <option value="">Alla anslutna LinkedIn-konton</option>
+      ${accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === w.account_id ? 'selected' : ''}>${esc(a.name || a.id)}</option>`).join('')}
+    </select></label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="enabled" style="width:auto;margin:0" ${w.enabled ? 'checked' : ''}> Aktiv</label>
+    ${isNew ? '' : '<div class="row" style="margin-top:0"><button type="button" id="wh-rotate" class="link small">Skapa ny hemlig nyckel</button></div>'}
+    <div class="row"><button value="ok" class="primary">${isNew ? 'Lägg till' : 'Spara'}</button><button value="cancel" formnovalidate>Avbryt</button></div>`;
+  $('#wh-rotate')?.addEventListener('click', async () => {
+    if (!confirm('Skapa en ny hemlig nyckel? Den gamla slutar gälla direkt.')) return;
+    try { const r = await api(`/v2/webhooks/${w.id}/secret`, { body: {} }); d.returnValue = 'cancel'; d.close(); showSecret(r.secret, 'Ny hemlig nyckel'); } catch (err) { toast(err.message, true); }
+  });
+  d.onclose = async () => {
+    if (d.returnValue !== 'ok') return;
+    const fd = new FormData(f);
+    const body = { name: fd.get('name'), url: fd.get('url'), account_id: fd.get('account_id') || null, enabled: fd.get('enabled') === 'on' };
+    try {
+      const r = await api('/v2/webhooks' + (isNew ? '' : '/' + w.id), { method: isNew ? 'POST' : 'PUT', body });
+      if (isNew) showSecret(r.webhook.secret, 'Webhooken är tillagd');
+      else toast('Sparat');
+    } catch (err) { toast(err.message, true); }
+    loadWebhooks();
+  };
+  d.returnValue = ''; d.showModal();
+}
+function showSecret(secret, title) {
+  const d = $('#dialog');
+  const f = $('#dialog-form');
+  f.innerHTML = `<h2>${esc(title)}</h2>
+    <p class="small">Hemlig nyckel för att kontrollera signaturen (<code>X-Playdesc-Signature</code>). Spara den hos mottagaren – den visas bara nu. Behöver mottagaren inte kontrollera signaturen kan du hoppa över den.</p>
+    <div class="secret-box"><input readonly value="${esc(secret)}" id="wh-secret"><button type="button" id="wh-copy">Kopiera</button></div>
+    <p class="small muted">Tips: klicka på <strong>Testa</strong> i listan för att skicka ett testanrop direkt.</p>
+    <div class="row"><button value="ok" class="primary">Klar</button></div>`;
+  $('#wh-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(secret); toast('Kopierad'); } catch { $('#wh-secret').select(); }
+  });
+  d.onclose = () => {};
+  d.returnValue = ''; d.showModal();
+}
+$('#wh-new').addEventListener('click', () => webhookDialog(null));
 $$('.choice').forEach((b) => b.addEventListener('click', () => (b.dataset.version === 'v2' ? showV2() : (setVersion('v1'), showApp()))));
 $$('[data-switch-version]').forEach((b) => b.addEventListener('click', () => {
   if (state.dirty && !confirm('Du har ett osparat meddelande. Byta version ändå?')) return;

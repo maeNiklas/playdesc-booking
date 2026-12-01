@@ -86,6 +86,36 @@ const SCHEMA = `
     last_error TEXT
   );
 
+  -- Version 2: utgående webhooks för nya kontakter
+  CREATE TABLE IF NOT EXISTS outgoing_webhooks (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT 'Webhook',
+    url TEXT NOT NULL,
+    secret TEXT NOT NULL,
+    -- NULL = alla LinkedIn-konton
+    account_id TEXT,
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+
+  CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id SERIAL PRIMARY KEY,
+    webhook_id INTEGER NOT NULL REFERENCES outgoing_webhooks(id) ON DELETE CASCADE,
+    connection_id INTEGER NOT NULL REFERENCES linkedin_connections(id) ON DELETE CASCADE,
+    -- pending | sending | retrying | sent | failed
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    response_status INTEGER,
+    error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_attempt_at TIMESTAMPTZ,
+    next_attempt_at TIMESTAMPTZ,
+    delivered_at TIMESTAMPTZ,
+    UNIQUE (webhook_id, connection_id)
+  );
+  CREATE INDEX IF NOT EXISTS webhook_deliveries_status ON webhook_deliveries (status);
+
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
