@@ -6,7 +6,7 @@ const { createLinkupClient, createMockClient } = require('./linkup');
 const { createOutreachService, httpError, INVITE_NOTE_MAX } = require('./outreach');
 const { csvToContacts, normalizeLinkedinUrl } = require('./csv');
 
-function createApp({ db, linkup, outreach, appPassword, sessionSecret }) {
+function createApp({ db, linkup, outreach, appPassword, users = [], sessionSecret }) {
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
@@ -36,11 +36,16 @@ function createApp({ db, linkup, outreach, appPassword, sessionSecret }) {
 
   app.post('/api/login', (req, res) => {
     const { password, name } = req.body || {};
-    const a = Buffer.from(String(password || ''));
-    const b = Buffer.from(appPassword);
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: 'Fel lösenord.' });
-    const n = String(name || '').trim().slice(0, 80);
+    let n = String(name || '').trim().slice(0, 80);
     if (!n) return res.status(400).json({ error: 'Fyll i ditt namn.' });
+    if (users.length) {
+      // Namngivna användare: namnet måste finnas och lösenordet höra till just det namnet.
+      const u = users.find((x) => x.name.toLowerCase() === n.toLowerCase());
+      if (!u || !safeEqual(password, u.password)) return res.status(401).json({ error: 'Fel namn eller lösenord.' });
+      n = u.name;
+    } else if (!appPassword || !safeEqual(password, appPassword)) {
+      return res.status(401).json({ error: 'Fel lösenord.' });
+    }
     res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(makeToken(n))}; Max-Age=${14 * 86400}; ${cookieAttrs(req)}`);
     res.json({ name: n });
   });
@@ -232,6 +237,21 @@ function createApp({ db, linkup, outreach, appPassword, sessionSecret }) {
   return app;
 }
 
+function safeEqual(given, expected) {
+  const a = crypto.createHash('sha256').update(String(given ?? '')).digest();
+  const b = crypto.createHash('sha256').update(String(expected)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+/** Tolkar APP_USERS, t.ex. "Niklas:hemligt;Lisa:annat". */
+function parseUsers(value) {
+  return String(value || '').split(';').map((s) => s.trim()).filter(Boolean).map((pair) => {
+    const i = pair.indexOf(':');
+    if (i < 1 || i === pair.length - 1) throw new Error(`Ogiltig post i APP_USERS: "${pair.split(':')[0]}" – formatet är namn:lösenord`);
+    return { name: pair.slice(0, i).trim(), password: pair.slice(i + 1) };
+  });
+}
+
 function cleanContact(b) {
   const s = (v, max = 200) => String(v ?? '').trim().slice(0, max);
   return {
@@ -260,8 +280,9 @@ function main() {
   const env = process.env;
   const mock = env.LINKUP_MOCK === '1' || env.LINKUP_MOCK === 'true';
   const appPassword = env.APP_PASSWORD;
-  if (!appPassword) {
-    console.error('APP_PASSWORD måste vara satt (se .env.example).');
+  const users = parseUsers(env.APP_USERS);
+  if (!appPassword && !users.length) {
+    console.error('APP_USERS (eller APP_PASSWORD) måste vara satt (se .env.example).');
     process.exit(1);
   }
   let sessionSecret = env.SESSION_SECRET;
@@ -272,7 +293,7 @@ function main() {
   const db = openDb(env.DB_PATH || path.join(__dirname, '..', 'data', 'app.db'));
   const linkup = mock ? createMockClient() : createLinkupClient({ apiKey: env.LINKUP_API_KEY, accountId: env.LINKUP_ACCOUNT_ID });
   const outreach = createOutreachService({ db, linkup, inviteExpiryDays: Number(env.INVITE_EXPIRY_DAYS) || 30 });
-  const app = createApp({ db, linkup, outreach, appPassword, sessionSecret });
+  const app = createApp({ db, linkup, outreach, appPassword, users, sessionSecret });
   if (env.TRUST_PROXY) app.set('trust proxy', env.TRUST_PROXY);
 
   const port = Number(env.PORT) || 3000;
@@ -299,4 +320,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { createApp };
+module.exports = { createApp, parseUsers };

@@ -66,8 +66,9 @@ Fyll sedan i `.env`:
   ```bash
   curl -X POST https://api.linkupapi.com/v2/login -H "x-api-key: DIN_NYCKEL" -H "content-type: application/json" -d '{"platform":"linkedin","login_token":"DIN_LI_AT_COOKIE","country":"SE"}'
   ```
-- `APP_PASSWORD`: lösenordet som mötesbokaren loggar in med. Hon anger också sitt namn, som loggas på
-  varje utskick och kan användas i mallarna som `{bokare}`.
+- `APP_USERS`: vilka som får logga in, som `namn:lösenord` separerade med semikolon, t.ex.
+  `APP_USERS=Niklas:hemligt1;Lisa:hemligt2`. Namnet loggas på varje utskick och kan användas i
+  mallarna som `{bokare}`. (Alternativt `APP_PASSWORD`: ett gemensamt lösenord där valfritt namn anges.)
 - `SESSION_SECRET`: en lång slumpsträng, t.ex. från `openssl rand -hex 32`.
 
 Starta sedan:
