@@ -1,4 +1,4 @@
-// Användarkonton som administratörer lägger till i appen. Lösenord sparas som scrypt-hash.
+// User accounts that admins add in the app. Passwords are stored as scrypt hashes.
 const crypto = require('node:crypto');
 const { httpError } = require('./outreach');
 
@@ -21,21 +21,21 @@ function verifyPassword(password, stored) {
 
 function validateName(name) {
   const n = String(name || '').trim().replace(/\s+/g, ' ');
-  if (!n) throw httpError(400, 'Namn saknas.');
-  if (n.length > 80) throw httpError(400, 'Namnet är för långt (max 80 tecken).');
+  if (!n) throw httpError(400, 'Name is required.');
+  if (n.length > 80) throw httpError(400, 'Name is too long (max 80 characters).');
   return n;
 }
 
 function validatePassword(password) {
   const p = String(password || '');
-  if (p.length < MIN_PASSWORD) throw httpError(400, `Lösenordet måste vara minst ${MIN_PASSWORD} tecken.`);
-  if (p.length > 200) throw httpError(400, 'Lösenordet är för långt.');
+  if (p.length < MIN_PASSWORD) throw httpError(400, `Password must be at least ${MIN_PASSWORD} characters.`);
+  if (p.length > 200) throw httpError(400, 'Password is too long.');
   return p;
 }
 
 function validateRole(role) {
   const r = role || 'user';
-  if (!ROLES.includes(r)) throw httpError(400, 'Ogiltig roll.');
+  if (!ROLES.includes(r)) throw httpError(400, 'Invalid role.');
   return r;
 }
 

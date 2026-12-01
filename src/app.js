@@ -8,7 +8,7 @@ const { hashPassword, verifyPassword, validateName, validatePassword, validateRo
 const { parseCompanyInput, lookupResponse } = require('./companies');
 
 /**
- * Bygger Express-appen. getCtx() ger { db, linkup, outreach } (skapas en gång per process/kall start).
+ * Builds the Express app. getCtx() returns { db, linkup, outreach } (created once per process/cold start).
  * config: { users, appPassword, sessionSecret, cronSecret }
  */
 function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret, serveStatic = true }) {
@@ -17,29 +17,29 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
 
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-  // ---------- Webhook från LinkupAPI (före JSON-tolkningen: signaturen kräver rå body) ----------
+  // ---------- Webhook from LinkupAPI (before JSON parsing: the signature needs the raw body) ----------
   app.post('/api/webhooks/linkup', express.raw({ type: '*/*', limit: '2mb' }), wrap(async (req, res) => {
     const { db, outreach } = await getCtx();
     const secret = (await db.get("SELECT value FROM settings WHERE key = 'webhook_secret'"))?.value;
     const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
-    if (!verifyWebhookSignature(secret, req.headers, raw)) return res.status(401).json({ error: 'Ogiltig signatur' });
+    if (!verifyWebhookSignature(secret, req.headers, raw)) return res.status(401).json({ error: 'Invalid signature' });
     let payload;
-    try { payload = JSON.parse(raw.toString('utf8')); } catch { return res.status(400).json({ error: 'Ogiltig JSON' }); }
+    try { payload = JSON.parse(raw.toString('utf8')); } catch { return res.status(400).json({ error: 'Invalid JSON' }); }
     const ev = payload.event || {};
-    if (ev.type !== 'accepted_invitation') return res.json({ ignored: ev.type || 'okänd' });
+    if (ev.type !== 'accepted_invitation') return res.json({ ignored: ev.type || 'unknown' });
     const result = await outreach.handleAcceptedConnections(ev.new_connections || []);
     const ctx = await getCtx();
     if (ctx.connections && payload.account_id) {
       try { result.timeline = await ctx.connections.recordAccepted(payload.account_id, payload.account_name, ev.new_connections || []); }
-      catch (err) { console.error('Kunde inte spara ny kontakt i tidslinjen:', err); }
+      catch (err) { console.error('Could not save new contact to the timeline:', err); }
     }
-    console.log(`Webhook accepted_invitation: ${result.matched} matchade, ${result.sent} skickade, ${result.errors} fel`);
+    console.log(`Webhook accepted_invitation: ${result.matched} matched, ${result.sent} sent, ${result.errors} errors`);
     res.json(result);
   }));
 
-  // ---------- Schemalagd kontroll (Vercel Cron skickar Authorization: Bearer CRON_SECRET) ----------
+  // ---------- Scheduled check (Vercel Cron sends Authorization: Bearer CRON_SECRET) ----------
   app.get('/api/cron/process', wrap(async (req, res) => {
-    if (!cronSecret || req.headers.authorization !== `Bearer ${cronSecret}`) return res.status(401).json({ error: 'Obehörig' });
+    if (!cronSecret || req.headers.authorization !== `Bearer ${cronSecret}`) return res.status(401).json({ error: 'Unauthorized' });
     const { outreach } = await getCtx();
     const r = await outreach.processWaiting();
     const ctx = await getCtx();
@@ -55,11 +55,11 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     if (ctx.outgoing) {
       try { r.webhooks = await ctx.outgoing.deliverPending(); } catch (err) { r.webhooksError = err.message; }
     }
-    console.log(`Schemalagd uppföljning: ${r.checked} kontrollerade, ${r.sent} skickade, ${r.expired} utgångna, ${r.errors} fel`);
+    console.log(`Scheduled follow-up: ${r.checked} checked, ${r.sent} sent, ${r.expired} expired, ${r.errors} errors`);
     res.json(r);
   }));
 
-  // ---------- Hälsokontroll (utan inloggning, visar inga hemligheter) ----------
+  // ---------- Health check (no login required, reveals no secrets) ----------
   app.get('/api/health', wrap(async (req, res) => {
     const out = { database: 'ok', linkup: 'ok', webhook: false };
     try {
@@ -67,23 +67,23 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       await db.get('SELECT 1');
       out.contacts = (await db.get('SELECT COUNT(*)::int AS n FROM contacts')).n;
       out.webhook = !!(await db.get("SELECT 1 FROM settings WHERE key = 'webhook_secret'"));
-      out.linkup = linkup.mock ? 'testläge (LINKUP_MOCK=1)' : linkup.unconfigured ? `saknas: ${linkup.unconfigured.join(', ')}` : 'ok';
+      out.linkup = linkup.mock ? 'test mode (LINKUP_MOCK=1)' : linkup.unconfigured ? `missing: ${linkup.unconfigured.join(', ')}` : 'ok';
     } catch (err) {
-      out.database = `fel: ${err.message}`;
+      out.database = `error: ${err.message}`;
     }
     res.status(out.database === 'ok' ? 200 : 503).json(out);
   }));
 
   app.use(express.json({ limit: '10mb' }));
 
-  // ---------- Inkommande webhook: företag att matcha mot kontakterna ----------
-  // Skyddas av en hemlig nyckel: ?token=… , headern X-Playdesc-Token eller Authorization: Bearer …
+  // ---------- Inbound webhook: companies to match against contacts ----------
+  // Protected by a secret key: ?token=…, the X-Playdesc-Token header or Authorization: Bearer …
   const getInboundToken = async (db) => (await db.get("SELECT value FROM settings WHERE key = 'inbound_company_token'"))?.value || null;
   app.post('/api/inbound/company', express.urlencoded({ extended: true, limit: '1mb' }), wrap(async (req, res) => {
     const { db, companies } = await getCtx();
     const expected = await getInboundToken(db);
     const given = String(req.query.token || req.headers['x-playdesc-token'] || (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || '');
-    if (!expected || !given || !safeEqual(given, expected)) return res.status(401).json({ error: 'Ogiltig eller saknad nyckel (token).' });
+    if (!expected || !given || !safeEqual(given, expected)) return res.status(401).json({ error: 'Invalid or missing token.' });
     const items = Array.isArray(req.body) ? req.body.slice(0, 10) : [req.body || {}];
     const out = [];
     for (const body of items) {
@@ -95,7 +95,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json(Array.isArray(req.body) ? out : out[0]);
   }));
 
-  // ---------- Inloggning ----------
+  // ---------- Login ----------
   const COOKIE = 'pd_session';
   const sign = (v) => crypto.createHmac('sha256', sessionSecret).update(v).digest('base64url');
   const makeToken = (session) => {
@@ -120,14 +120,14 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   const isHttps = (req) => req.secure || req.headers['x-forwarded-proto'] === 'https';
   const cookieAttrs = (req) => `Path=/; HttpOnly; SameSite=Lax${isHttps(req) ? '; Secure' : ''}`;
 
-  // Inloggning: först konton som lagts till i appen (tabellen users), sedan de fasta kontona i
-  // APP_USERS (eller det gemensamma APP_PASSWORD). De fasta kontona är alltid administratörer.
+  // Login: first accounts added in the app (the users table), then the fixed accounts in
+  // APP_USERS (or the shared APP_PASSWORD). Fixed accounts are always admins.
   const envUser = (name) => users.find((x) => x.name.toLowerCase() === String(name).toLowerCase());
 
   app.post('/api/login', wrap(async (req, res) => {
     const { password, name } = req.body || {};
     const n = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
-    if (!n) return res.status(400).json({ error: 'Fyll i ditt namn.' });
+    if (!n) return res.status(400).json({ error: 'Please enter your name.' });
     const { db } = await getCtx();
     let session = null;
     const dbUser = await db.get('SELECT * FROM users WHERE lower(name) = lower($1)', [n]);
@@ -142,7 +142,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     } else if (appPassword && safeEqual(password, appPassword)) {
       session = { name: n };
     }
-    if (!session) return res.status(401).json({ error: users.length || dbUser ? 'Fel namn eller lösenord.' : 'Fel lösenord.' });
+    if (!session) return res.status(401).json({ error: users.length || dbUser ? 'Wrong name or password.' : 'Wrong password.' });
     res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(makeToken(session))}; Max-Age=${14 * 86400}; ${cookieAttrs(req)}`);
     res.json({ name: session.name });
   }));
@@ -153,22 +153,22 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
 
   app.use('/api', wrap(async (req, res, next) => {
     const s = readToken(getCookie(req));
-    if (!s) return res.status(401).json({ error: 'Inte inloggad.' });
+    if (!s) return res.status(401).json({ error: 'Not logged in.' });
     if (s.uid) {
-      // Konto i databasen: kontrollera att det finns kvar (borttagna användare loggas ut direkt).
+      // Account in the database: check that it still exists (deleted users are logged out immediately).
       const { db } = await getCtx();
       const u = await db.get('SELECT id, name, role FROM users WHERE id = $1', [s.uid]);
-      if (!u) return res.status(401).json({ error: 'Kontot finns inte längre.' });
+      if (!u) return res.status(401).json({ error: 'This account no longer exists.' });
       req.account = { id: u.id, name: u.name, role: u.role, fixed: false };
     } else {
-      if (users.length && !envUser(s.name)) return res.status(401).json({ error: 'Kontot finns inte längre.' });
+      if (users.length && !envUser(s.name)) return res.status(401).json({ error: 'This account no longer exists.' });
       req.account = { id: null, name: s.name, role: 'admin', fixed: true };
     }
     req.user = req.account.name;
     next();
   }));
 
-  const requireAdmin = (req, res, next) => (req.account.role === 'admin' ? next() : res.status(403).json({ error: 'Bara administratörer kan hantera användare.' }));
+  const requireAdmin = (req, res, next) => (req.account.role === 'admin' ? next() : res.status(403).json({ error: 'Only admins can do this.' }));
 
   app.get('/api/me', wrap(async (req, res) => {
     const { linkup, db } = await getCtx();
@@ -180,16 +180,16 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   }));
 
   app.post('/api/me/password', wrap(async (req, res) => {
-    if (req.account.fixed) throw httpError(400, 'Ditt konto är fast inlagt i Vercel (APP_USERS) – byt lösenordet där.');
+    if (req.account.fixed) throw httpError(400, 'Your account is defined in Vercel (APP_USERS) – change the password there.');
     const { db } = await getCtx();
     const { current, password } = req.body || {};
     const u = await db.get('SELECT password_hash FROM users WHERE id = $1', [req.account.id]);
-    if (!verifyPassword(current, u.password_hash)) throw httpError(400, 'Nuvarande lösenord stämmer inte.');
+    if (!verifyPassword(current, u.password_hash)) throw httpError(400, 'Current password is incorrect.');
     await db.run('UPDATE users SET password_hash = $1 WHERE id = $2', [hashPassword(validatePassword(password)), req.account.id]);
     res.json({ ok: true });
   }));
 
-  // ---------- Version 2: LinkedIn Setup (bara administratörer) ----------
+  // ---------- Version 2: LinkedIn Setup (admins only) ----------
   app.get('/api/v2/linkedin/accounts', requireAdmin, wrap(async (req, res) => {
     const { linkup } = await getCtx();
     const { items, total } = await linkup.listAccounts();
@@ -213,7 +213,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     });
   }));
 
-  // ---------- Version 2: New Contacts (bara administratörer) ----------
+  // ---------- Version 2: New Contacts (admins only) ----------
   app.get('/api/v2/new-contacts', requireAdmin, wrap(async (req, res) => {
     const { connections, activities } = await getCtx();
     const accountId = req.query.account ? String(req.query.account).slice(0, 100) : undefined;
@@ -233,19 +233,19 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     try {
       feeds = await activities.syncFeeds(await connections.linkedinAccounts(), { ifStale });
       watched = await activities.scanWatched({ maxContacts: 5, timeBudgetMs: 25000 });
-    } catch (err) { console.error('Aktiviteter:', err); }
-    // Passa på att skicka om webhook-leveranser som misslyckats tidigare.
-    try { await outgoing.deliverPending(); } catch (err) { console.error('Webhook-leveranser:', err); }
+    } catch (err) { console.error('Activities:', err); }
+    // Also retry webhook deliveries that failed earlier.
+    try { await outgoing.deliverPending(); } catch (err) { console.error('Webhook deliveries:', err); }
     res.json({ results, feeds, watched });
   }));
 
-  // Fortsätt gå igenom bevakade kontakter (anropas upprepat av sidan tills inga återstår).
+  // Continue scanning watched contacts (called repeatedly by the page until none remain).
   app.post('/api/v2/watched/scan', requireAdmin, wrap(async (req, res) => {
     const { activities } = await getCtx();
     res.json(await activities.scanWatched({ maxContacts: 5, timeBudgetMs: 25000 }));
   }));
 
-  // ---------- Version 2: bevakade kontakter (bara administratörer) ----------
+  // ---------- Version 2: watched contacts (admins only) ----------
   app.get('/api/v2/watched', requireAdmin, wrap(async (req, res) => {
     const { activities, db } = await getCtx();
     const { n } = await db.get('SELECT COUNT(*)::int AS n FROM contacts WHERE linkedin_url IS NOT NULL');
@@ -262,7 +262,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       list = await db.all('SELECT name, profile_url, job_title AS headline, profile_picture AS picture FROM linkedin_connections WHERE NOT baseline');
     } else {
       const url = normalizeLinkedinUrl(b.profile_url);
-      if (!url) throw httpError(400, 'Ogiltig LinkedIn-URL. Den ska se ut som https://www.linkedin.com/in/namn');
+      if (!url) throw httpError(400, 'Invalid LinkedIn URL. It should look like https://www.linkedin.com/in/name');
       list = [{ profile_url: url, name: b.name || url.split('/in/')[1], headline: b.headline, picture: b.picture }];
     }
     const added = await activities.addWatched(list, { addedBy: req.user });
@@ -279,7 +279,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ autoWatch: await activities.getAutoWatch() });
   }));
 
-  // ---------- Version 2: företagsmatchning (bara administratörer) ----------
+  // ---------- Version 2: company matching (admins only) ----------
   const ensureInboundToken = async (db) => {
     let token = await getInboundToken(db);
     if (!token) {
@@ -293,14 +293,14 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
 
   app.get('/api/v2/companies', requireAdmin, wrap(async (req, res) => {
     const { db, companies } = await getCtx();
-    await companies.processStale().catch((err) => console.error('Företagsmatchning:', err));
+    await companies.processStale().catch((err) => console.error('Company matching:', err));
     const token = await ensureInboundToken(db);
     res.json({ lookups: await companies.list(), inboundUrl: `${origin(req)}/api/inbound/company?token=${token}` });
   }));
   app.get('/api/v2/companies/:id', requireAdmin, wrap(async (req, res) => {
     const { companies } = await getCtx();
     const r = await companies.get(toId(req.params.id));
-    if (!r) throw httpError(404, 'Sökningen finns inte.');
+    if (!r) throw httpError(404, 'Lookup not found.');
     res.json(r);
   }));
   app.post('/api/v2/companies', requireAdmin, wrap(async (req, res) => {
@@ -324,7 +324,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ inboundUrl: `${origin(req)}/api/inbound/company?token=${token}` });
   }));
 
-  // ---------- Version 2: utgående webhooks (bara administratörer) ----------
+  // ---------- Version 2: outgoing webhooks (admins only) ----------
   app.get('/api/v2/webhooks', requireAdmin, wrap(async (req, res) => {
     const { outgoing } = await getCtx();
     res.json(await outgoing.list());
@@ -357,7 +357,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json(await outgoing.retry(toId(req.params.id)));
   }));
 
-  // ---------- Användare (bara administratörer) ----------
+  // ---------- Users (admins only) ----------
   app.get('/api/users', requireAdmin, wrap(async (req, res) => {
     const { db } = await getCtx();
     const rows = await db.all('SELECT id, name, role, created_by, created_at, last_login_at FROM users ORDER BY lower(name)');
@@ -368,8 +368,8 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { db } = await getCtx();
     const b = req.body || {};
     const name = validateName(b.name);
-    if (envUser(name)) throw httpError(409, `"${name}" finns redan som fast konto.`);
-    if (await db.get('SELECT 1 FROM users WHERE lower(name) = lower($1)', [name])) throw httpError(409, `Det finns redan en användare som heter "${name}".`);
+    if (envUser(name)) throw httpError(409, `"${name}" already exists as a fixed account.`);
+    if (await db.get('SELECT 1 FROM users WHERE lower(name) = lower($1)', [name])) throw httpError(409, `A user named "${name}" already exists.`);
     const row = await db.get(
       'INSERT INTO users (name, password_hash, role, created_by) VALUES ($1, $2, $3, $4) RETURNING id, name, role, created_by, created_at, last_login_at',
       [name, hashPassword(validatePassword(b.password)), validateRole(b.role), req.user]
@@ -381,18 +381,18 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { db } = await getCtx();
     const id = toId(req.params.id);
     const existing = await db.get('SELECT * FROM users WHERE id = $1', [id]);
-    if (!existing) throw httpError(404, 'Användaren finns inte.');
+    if (!existing) throw httpError(404, 'User not found.');
     const b = req.body || {};
     const name = b.name !== undefined ? validateName(b.name) : existing.name;
     const role = b.role !== undefined ? validateRole(b.role) : existing.role;
     if (name.toLowerCase() !== existing.name.toLowerCase()) {
       if (envUser(name) || await db.get('SELECT 1 FROM users WHERE lower(name) = lower($1) AND id <> $2', [name, id])) {
-        throw httpError(409, `Det finns redan en användare som heter "${name}".`);
+        throw httpError(409, `A user named "${name}" already exists.`);
       }
     }
     if (existing.role === 'admin' && role !== 'admin' && !users.length) {
       const { n } = await db.get("SELECT COUNT(*)::int AS n FROM users WHERE role = 'admin' AND id <> $1", [id]);
-      if (!n) throw httpError(400, 'Det måste finnas minst en administratör.');
+      if (!n) throw httpError(400, 'There must be at least one admin.');
     }
     const hash = b.password ? hashPassword(validatePassword(b.password)) : existing.password_hash;
     const row = await db.get('UPDATE users SET name = $1, role = $2, password_hash = $3 WHERE id = $4 RETURNING id, name, role, created_by, created_at, last_login_at',
@@ -403,12 +403,12 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.delete('/api/users/:id', requireAdmin, wrap(async (req, res) => {
     const { db } = await getCtx();
     const id = toId(req.params.id);
-    if (req.account.id === id) throw httpError(400, 'Du kan inte ta bort ditt eget konto.');
+    if (req.account.id === id) throw httpError(400, 'You cannot delete your own account.');
     await db.run('DELETE FROM users WHERE id = $1', [id]);
     res.json({ ok: true });
   }));
 
-  // ---------- Kontakter ----------
+  // ---------- Contacts ----------
   const contactCols = 'id, first_name, last_name, company, title, linkedin_url, email, phone, connection_status, status_checked_at, created_at';
   const getContactRow = (db, id) => db.get(`SELECT ${contactCols} FROM contacts WHERE id = $1`, [id]);
 
@@ -436,7 +436,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.get('/api/contacts/:id', wrap(async (req, res) => {
     const { db } = await getCtx();
     const c = await getContactRow(db, toId(req.params.id));
-    if (!c) throw httpError(404, 'Kontakten finns inte.');
+    if (!c) throw httpError(404, 'Contact not found.');
     const history = await db.all('SELECT * FROM outreach WHERE contact_id = $1 ORDER BY id DESC', [c.id]);
     res.json({ contact: c, history });
   }));
@@ -453,7 +453,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       );
       return { id: row.id, created: row.created };
     }
-    // Utan URL: undvik dubbletter på namn + företag.
+    // Without a URL: avoid duplicates by name + company.
     const existing = await db.get(
       'SELECT id FROM contacts WHERE linkedin_url IS NULL AND lower(first_name) = lower($1) AND lower(last_name) = lower($2) AND lower(company) = lower($3)',
       [c.first_name, c.last_name, c.company]
@@ -467,10 +467,10 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.post('/api/contacts/import', wrap(async (req, res) => {
     const { db } = await getCtx();
     const { csv } = req.body || {};
-    if (!csv || typeof csv !== 'string') throw httpError(400, 'Ingen CSV-data skickades.');
+    if (!csv || typeof csv !== 'string') throw httpError(400, 'No CSV data was sent.');
     let parsed;
     try { parsed = csvToContacts(csv); } catch (e) { throw httpError(400, e.message); }
-    if (parsed.contacts.length > 5000) throw httpError(400, 'Max 5000 personer per import – dela upp filen.');
+    if (parsed.contacts.length > 5000) throw httpError(400, 'Max 5,000 people per import – split the file.');
     let created = 0, updated = 0;
     for (const c of parsed.contacts) ((await upsertContact(db, c)).created ? created++ : updated++);
     const withoutUrl = parsed.contacts.filter((c) => !c.linkedin_url).length;
@@ -481,8 +481,8 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { db } = await getCtx();
     const b = req.body || {};
     const c = cleanContact(b);
-    if (!c.first_name && !c.last_name) throw httpError(400, 'Namn saknas.');
-    if (b.linkedin_url && !c.linkedin_url) throw httpError(400, 'Ogiltig LinkedIn-URL. Den ska se ut som https://www.linkedin.com/in/namn');
+    if (!c.first_name && !c.last_name) throw httpError(400, 'Name is required.');
+    if (b.linkedin_url && !c.linkedin_url) throw httpError(400, 'Invalid LinkedIn URL. It should look like https://www.linkedin.com/in/name');
     const { id } = await upsertContact(db, c);
     res.json({ contact: await getContactRow(db, id) });
   }));
@@ -490,13 +490,13 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.put('/api/contacts/:id', wrap(async (req, res) => {
     const { db } = await getCtx();
     const existing = await db.get('SELECT * FROM contacts WHERE id = $1', [toId(req.params.id)]);
-    if (!existing) throw httpError(404, 'Kontakten finns inte.');
+    if (!existing) throw httpError(404, 'Contact not found.');
     const b = req.body || {};
     const c = cleanContact({ ...existing, ...b });
-    if (b.linkedin_url && !c.linkedin_url) throw httpError(400, 'Ogiltig LinkedIn-URL. Den ska se ut som https://www.linkedin.com/in/namn');
+    if (b.linkedin_url && !c.linkedin_url) throw httpError(400, 'Invalid LinkedIn URL. It should look like https://www.linkedin.com/in/name');
     if (c.linkedin_url) {
       const dup = await db.get('SELECT id FROM contacts WHERE linkedin_url = $1 AND id <> $2', [c.linkedin_url, existing.id]);
-      if (dup) throw httpError(409, 'En annan kontakt har redan den LinkedIn-URL:en.');
+      if (dup) throw httpError(409, 'Another contact already has that LinkedIn URL.');
     }
     const urlChanged = c.linkedin_url !== existing.linkedin_url;
     await db.run(
@@ -518,14 +518,14 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.post('/api/contacts/:id/check', wrap(async (req, res) => {
     const { db, outreach } = await getCtx();
     const c = await db.get('SELECT * FROM contacts WHERE id = $1', [toId(req.params.id)]);
-    if (!c) throw httpError(404, 'Kontakten finns inte.');
+    if (!c) throw httpError(404, 'Contact not found.');
     res.json({ connection_status: await outreach.refreshStatus(c) });
   }));
 
   app.get('/api/contacts/:id/conversation', wrap(async (req, res) => {
     const { db, linkup } = await getCtx();
     const c = await db.get('SELECT * FROM contacts WHERE id = $1', [toId(req.params.id)]);
-    if (!c) throw httpError(404, 'Kontakten finns inte.');
+    if (!c) throw httpError(404, 'Contact not found.');
     if (!c.linkedin_url) return res.json({ messages: [], nextCursor: null, total: 0 });
     const cursor = req.query.cursor ? String(req.query.cursor).slice(0, 40) : undefined;
     const r = await linkup.getConversation(c.linkedin_url, { count: 20, cursor });
@@ -546,11 +546,11 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.post('/api/contacts/:id/find-linkedin', wrap(async (req, res) => {
     const { db, linkup } = await getCtx();
     const c = await db.get('SELECT * FROM contacts WHERE id = $1', [toId(req.params.id)]);
-    if (!c) throw httpError(404, 'Kontakten finns inte.');
+    if (!c) throw httpError(404, 'Contact not found.');
     res.json({ profiles: await linkup.searchPeople({ firstName: c.first_name, lastName: c.last_name, company: c.company }) });
   }));
 
-  // ---------- Mallar ----------
+  // ---------- Templates ----------
   app.get('/api/templates', wrap(async (req, res) => {
     const { db } = await getCtx();
     res.json({ templates: await db.all('SELECT * FROM templates ORDER BY sort_order, id') });
@@ -568,7 +568,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { db } = await getCtx();
     const t = cleanTemplate(req.body);
     const row = await db.get('UPDATE templates SET name = $1, body = $2, invite_note = $3 WHERE id = $4 RETURNING *', [t.name, t.body, t.invite_note, toId(req.params.id)]);
-    if (!row) throw httpError(404, 'Mallen finns inte.');
+    if (!row) throw httpError(404, 'Template not found.');
     res.json({ template: row });
   }));
   app.delete('/api/templates/:id', wrap(async (req, res) => {
@@ -577,7 +577,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ ok: true });
   }));
 
-  // ---------- Utskick ----------
+  // ---------- Outreach ----------
   app.post('/api/outreach', wrap(async (req, res) => {
     const { outreach } = await getCtx();
     const b = req.body || {};
@@ -601,7 +601,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.post('/api/outreach/:id/cancel', wrap(async (req, res) => {
     const { db } = await getCtx();
     const n = await db.run("UPDATE outreach SET status = 'cancelled' WHERE id = $1 AND status = 'waiting_for_accept'", [toId(req.params.id)]);
-    if (!n) throw httpError(409, 'Utskicket väntar inte längre och kan inte avbrytas.');
+    if (!n) throw httpError(409, 'This message is no longer waiting and cannot be cancelled.');
     res.json({ ok: true });
   }));
 
@@ -610,14 +610,14 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json(await outreach.processWaiting());
   }));
 
-  // ---------- Inställningar: koppla LinkupAPI-webhooken ----------
+  // ---------- Settings: connect the LinkupAPI webhook ----------
   app.post('/api/settings/webhook', wrap(async (req, res) => {
     const { db, linkup } = await getCtx();
     const origin = `${isHttps(req) ? 'https' : 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
-    if (!linkup.mock && !origin.startsWith('https://')) throw httpError(400, 'Webhooken kräver att appen nås via https (t.ex. på Vercel).');
+    if (!linkup.mock && !origin.startsWith('https://')) throw httpError(400, 'The webhook requires the app to be reachable over https (e.g. on Vercel).');
     const url = `${origin}/api/webhooks/linkup`;
     const data = await linkup.createWebhook(url);
-    if (!data.secret) throw httpError(502, 'LinkupAPI returnerade ingen signeringsnyckel för webhooken.');
+    if (!data.secret) throw httpError(502, 'LinkupAPI returned no signing secret for the webhook.');
     const upsert = 'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()';
     await db.run(upsert, ['webhook_secret', data.secret]);
     await db.run(upsert, ['webhook_url', url]);
@@ -625,7 +625,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ url });
   }));
 
-  // ---------- Statiska filer (lokalt; på Vercel serveras public/ direkt) och fel ----------
+  // ---------- Static files (locally; on Vercel public/ is served directly) and errors ----------
   if (serveStatic) app.use(express.static(path.join(__dirname, '..', 'public')));
 
   // eslint-disable-next-line no-unused-vars
@@ -633,7 +633,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const status = err.status && (err.status < 500 || err.status === 503) ? err.status : err.name === 'LinkupError' ? 502 : 500;
     if (status >= 500) console.error(err);
     const msg = err.name === 'LinkupError' ? `LinkedIn/LinkupAPI: ${err.message}`
-      : status >= 500 && status !== 503 ? `Något gick fel på servern: ${err.message}` : err.message;
+      : status >= 500 && status !== 503 ? `Something went wrong on the server: ${err.message}` : err.message;
     res.status(status).json({ error: msg });
   });
 
@@ -642,7 +642,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
 
 function toId(v) {
   const n = Number(v);
-  if (!Number.isInteger(n) || n <= 0) throw httpError(400, 'Ogiltigt id.');
+  if (!Number.isInteger(n) || n <= 0) throw httpError(400, 'Invalid id.');
   return n;
 }
 
@@ -671,8 +671,8 @@ function cleanTemplate(b = {}) {
     body: String(b.body || '').trim(),
     invite_note: String(b.invite_note || '').trim(),
   };
-  if (!t.name) throw httpError(400, 'Mallen behöver ett namn.');
-  if (!t.body) throw httpError(400, 'Mallen behöver en meddelandetext.');
+  if (!t.name) throw httpError(400, 'The template needs a name.');
+  if (!t.body) throw httpError(400, 'The template needs a message text.');
   return t;
 }
 

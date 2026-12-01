@@ -1,11 +1,11 @@
-// Affärslogiken: kolla connection-status, skicka connect-förfrågan eller meddelande,
-// och skicka köade meddelanden när förfrågan accepterats (via webhook eller kontroll).
+// Business logic: check connection status, send a connection request or message,
+// and send queued messages once the request has been accepted (via webhook or a check).
 
 const { normalizeLinkedinUrl } = require('./csv');
 
-const INVITE_NOTE_MAX = 300; // LinkedIns gräns för notis på connect-förfrågan
+const INVITE_NOTE_MAX = 300; // LinkedIn's limit for the note on a connection request
 const MESSAGE_MAX = 8000;
-const BATCH_LIMIT = 25; // max antal väntande utskick per kontrollkörning (håller Vercel-funktionen kort)
+const BATCH_LIMIT = 25; // max waiting messages per check run (keeps the Vercel function short)
 
 function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = console.log }) {
   const getContact = (id) => db.get('SELECT * FROM contacts WHERE id = $1', [id]);
@@ -23,30 +23,30 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
   }
 
   async function refreshStatus(contact) {
-    if (!contact.linkedin_url) throw httpError(400, 'Kontakten saknar LinkedIn-URL.');
+    if (!contact.linkedin_url) throw httpError(400, 'The contact has no LinkedIn URL.');
     const { status } = await linkup.checkConnection(contact.linkedin_url);
     await setStatus(status, contact.id);
     return status;
   }
 
   /**
-   * Startar en utskickning för en kontakt:
-   *  - connectad          -> meddelandet skickas direkt
-   *  - ej connectad       -> connect-förfrågan skickas, meddelandet köas tills den accepteras
-   *  - förfrågan väntar   -> meddelandet köas
+   * Starts outreach for a contact:
+   *  - connected          -> the message is sent right away
+   *  - not connected      -> a connection request is sent, the message is queued until it is accepted
+   *  - request pending    -> the message is queued
    */
   async function startOutreach({ contactId, templateId, messageText, inviteNote, meetingAt, createdBy }) {
     const contact = await getContact(contactId);
-    if (!contact) throw httpError(404, 'Kontakten finns inte.');
-    if (!contact.linkedin_url) throw httpError(400, 'Kontakten saknar LinkedIn-URL. Lägg till den först.');
+    if (!contact) throw httpError(404, 'Contact not found.');
+    if (!contact.linkedin_url) throw httpError(400, 'The contact has no LinkedIn URL. Add one first.');
     messageText = (messageText || '').trim();
     inviteNote = (inviteNote || '').trim();
-    if (!messageText) throw httpError(400, 'Meddelandet är tomt.');
-    if (messageText.length > MESSAGE_MAX) throw httpError(400, `Meddelandet är för långt (max ${MESSAGE_MAX} tecken).`);
-    if (inviteNote.length > INVITE_NOTE_MAX) throw httpError(400, `Notisen till connect-förfrågan får vara max ${INVITE_NOTE_MAX} tecken (nu ${inviteNote.length}).`);
+    if (!messageText) throw httpError(400, 'The message is empty.');
+    if (messageText.length > MESSAGE_MAX) throw httpError(400, `The message is too long (max ${MESSAGE_MAX} characters).`);
+    if (inviteNote.length > INVITE_NOTE_MAX) throw httpError(400, `The connection request note can be at most ${INVITE_NOTE_MAX} characters (currently ${inviteNote.length}).`);
     const already = await db.get("SELECT id FROM outreach WHERE contact_id = $1 AND status IN ('waiting_for_accept', 'sending')", [contactId]);
     if (already) {
-      throw httpError(409, 'Det finns redan ett meddelande som väntar på att den här personen accepterar. Avbryt det först om du vill skicka ett nytt.');
+      throw httpError(409, 'A message is already waiting for this person to accept. Cancel it first if you want to send a new one.');
     }
 
     let status = await refreshStatus(contact);
@@ -54,13 +54,13 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
 
     const sendNow = async () => {
       await linkup.sendMessage(contact.linkedin_url, messageText);
-      log(`Meddelande skickat till ${contact.first_name} ${contact.last_name}`);
+      log(`Message sent to ${contact.first_name} ${contact.last_name}`);
       return { outreach: await insertOutreach(base, 'sent', { sent: true }), action: 'message_sent', connectionStatus: 'connected' };
     };
 
     if (status === 'connected') return sendNow();
 
-    let action = 'queued'; // pending_sent eller pending_received
+    let action = 'queued'; // pending_sent or pending_received
     let inviteSent = false;
     if (status === 'not_connected' || status === 'unknown') {
       try {
@@ -71,12 +71,12 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
         action = 'invite_sent';
         inviteSent = true;
       } catch (err) {
-        // CANT_RESEND_YET: redan connectad, redan inbjuden eller nyligen tillbakadragen inbjudan.
+        // CANT_RESEND_YET: already connected, already invited or a recently withdrawn invitation.
         if (err.subCode !== 'CANT_RESEND_YET') throw err;
         status = await refreshStatus(contact);
         if (status === 'connected') return sendNow();
         if (status === 'not_connected') {
-          throw httpError(409, 'LinkedIn tillåter inte en ny connect-förfrågan till den här personen ännu (en tidigare inbjudan drogs tillbaka nyligen). Försök igen om ett par veckor.');
+          throw httpError(409, 'LinkedIn does not allow a new connection request to this person yet (an earlier invitation was recently withdrawn). Try again in a couple of weeks.');
         }
       }
     }
@@ -85,8 +85,8 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
   }
 
   /**
-   * Skickar ett väntande meddelande. Utskicket "låses" först (status = sending) så att webhook,
-   * schemalagd kontroll och knappen i appen aldrig kan skicka samma meddelande två gånger.
+   * Sends a waiting message. The outreach is "locked" first (status = sending) so that the webhook,
+   * the scheduled check and the button in the app can never send the same message twice.
    */
   async function deliverWaiting(o, contact) {
     const claimed = await db.run("UPDATE outreach SET status = 'sending', last_checked_at = now() WHERE id = $1 AND status = 'waiting_for_accept'", [o.id]);
@@ -98,13 +98,13 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
       throw err;
     }
     await db.run("UPDATE outreach SET status = 'sent', sent_at = now(), last_checked_at = now(), error = NULL WHERE id = $1", [o.id]);
-    log(`${contact.first_name} ${contact.last_name} har accepterat – meddelandet skickat`);
+    log(`${contact.first_name} ${contact.last_name} accepted – message sent`);
     return true;
   }
 
-  /** Kontrollerar väntande utskick mot LinkedIn och skickar meddelandet för dem som accepterat. */
+  /** Checks waiting outreach against LinkedIn and sends the message to those who have accepted. */
   async function processWaiting() {
-    // Utskick som fastnat i "sending" (t.ex. avbruten funktion) släpps efter 10 minuter.
+    // Outreach stuck in "sending" (e.g. an interrupted function) is released after 10 minutes.
     await db.run("UPDATE outreach SET status = 'waiting_for_accept' WHERE status = 'sending' AND last_checked_at < now() - interval '10 minutes'");
     const rows = await db.all(
       "SELECT * FROM outreach WHERE status = 'waiting_for_accept' ORDER BY last_checked_at NULLS FIRST, id LIMIT $1",
@@ -114,7 +114,7 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
     for (const o of rows) {
       const contact = await getContact(o.contact_id);
       if (!contact || !contact.linkedin_url) {
-        await db.run("UPDATE outreach SET status = 'failed', error = $1 WHERE id = $2", ['Kontakten eller dess LinkedIn-URL saknas', o.id]);
+        await db.run("UPDATE outreach SET status = 'failed', error = $1 WHERE id = $2", ['The contact or its LinkedIn URL is missing', o.id]);
         continue;
       }
       try {
@@ -124,24 +124,24 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
           if (await deliverWaiting(o, contact)) result.sent++;
         } else if (isExpired(o)) {
           await db.run("UPDATE outreach SET status = 'expired', last_checked_at = now(), error = $1 WHERE id = $2",
-            [`Connect-förfrågan accepterades inte inom ${inviteExpiryDays} dagar`, o.id]);
+            [`The connection request was not accepted within ${inviteExpiryDays} days`, o.id]);
           result.expired++;
         } else {
-          const note = status === 'not_connected' ? 'Ingen väntande connect-förfrågan längre (avböjd eller tillbakadragen)' : null;
+          const note = status === 'not_connected' ? 'No pending connection request anymore (declined or withdrawn)' : null;
           await db.run('UPDATE outreach SET last_checked_at = now(), error = $1 WHERE id = $2', [note, o.id]);
         }
       } catch (err) {
         result.errors++;
         await db.run('UPDATE outreach SET last_checked_at = now(), error = $1 WHERE id = $2', [String(err.message || err), o.id]);
-        log(`Fel vid kontroll av utskick ${o.id}: ${err.message}`);
+        log(`Error checking outreach ${o.id}: ${err.message}`);
       }
     }
     return result;
   }
 
   /**
-   * Anropas från LinkupAPI-webhooken "accepted_invitation". Matchar de nya kontakterna mot
-   * personer i databasen och skickar deras väntande meddelanden direkt (utan extra statuskontroll).
+   * Called from the LinkupAPI webhook "accepted_invitation". Matches the new connections against
+   * people in the database and sends their waiting messages right away (without an extra status check).
    */
   async function handleAcceptedConnections(newConnections = []) {
     const result = { matched: 0, sent: 0, errors: 0 };
@@ -160,7 +160,7 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
           if (await deliverWaiting(o, contact)) result.sent++;
         } catch (err) {
           result.errors++;
-          log(`Fel vid utskick ${o.id} efter accept: ${err.message}`);
+          log(`Error sending outreach ${o.id} after accept: ${err.message}`);
         }
       }
     }
@@ -181,7 +181,7 @@ function httpError(status, message) {
   return e;
 }
 
-/** Ersätter {platshållare} i en mall. Okända eller tomma platshållare lämnas orörda. */
+/** Replaces {placeholders} in a template. Unknown or empty placeholders are left untouched. */
 function renderTemplate(text, vars) {
   return String(text || '').replace(/\{([^{}\s]+)\}/g, (m, key) => {
     const v = vars[key.toLowerCase()];

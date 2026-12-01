@@ -11,12 +11,12 @@ const { createActivitiesService } = require('../src/activities');
 const { createCompaniesService } = require('../src/companies');
 const { hashPassword, verifyPassword } = require('../src/users');
 
-test('lösenordshash', () => {
+test('password hash', () => {
   const h = hashPassword('hemligt123');
   assert.match(h, /^scrypt\$/);
   assert.equal(verifyPassword('hemligt123', h), true);
-  assert.equal(verifyPassword('fel', h), false);
-  assert.equal(verifyPassword('x', 'skräp'), false);
+  assert.equal(verifyPassword('wrong', h), false);
+  assert.equal(verifyPassword('x', 'garbage'), false);
 });
 
 async function startServer() {
@@ -42,13 +42,13 @@ async function startServer() {
   return { server, call, login };
 }
 
-test('administratör lägger till användare som kan logga in, byta lösenord och tas bort', async () => {
+test('admin adds users who can log in, change password and be deleted', async () => {
   const { server, call, login } = await startServer();
   try {
     const admin = await login('niklas', 'adminpass');
     assert.equal((await call('/api/me', { cookie: admin })).body.role, 'admin');
 
-    // Validering
+    // Validation
     assert.equal((await call('/api/users', { cookie: admin, body: { name: 'Lisa', password: 'kort' } })).status, 400);
     assert.equal((await call('/api/users', { cookie: admin, body: { name: 'niklas', password: 'langtlosen' } })).status, 409);
 
@@ -56,8 +56,10 @@ test('administratör lägger till användare som kan logga in, byta lösenord oc
     assert.equal(created.status, 200);
     assert.equal((await call('/api/users', { cookie: admin, body: { name: 'lisa  berg', password: 'annatlosen' } })).status, 409);
 
-    // Lisa loggar in (skiftlägesokänsligt namn), är vanlig användare och får inte hantera användare
-    assert.equal((await call('/api/login', { body: { name: 'Lisa Berg', password: 'fel-losen' } })).status, 401);
+    // Lisa logs in (case-insensitive name), is a regular user and may not manage users
+    const badLogin = await call('/api/login', { body: { name: 'Lisa Berg', password: 'wrong-pass' } });
+    assert.equal(badLogin.status, 401);
+    assert.equal(badLogin.body.error, 'Wrong name or password.');
     const lisa = await login('lisa berg', 'lisalosen1');
     const me = (await call('/api/me', { cookie: lisa })).body;
     assert.equal(me.name, 'Lisa Berg');
@@ -66,32 +68,32 @@ test('administratör lägger till användare som kan logga in, byta lösenord oc
     assert.equal((await call('/api/users', { cookie: lisa })).status, 403);
     assert.equal((await call('/api/contacts', { cookie: lisa })).status, 200);
 
-    // Byt eget lösenord
-    assert.equal((await call('/api/me/password', { cookie: lisa, body: { current: 'fel', password: 'nyttlosen1' } })).status, 400);
+    // Change own password
+    assert.equal((await call('/api/me/password', { cookie: lisa, body: { current: 'wrong', password: 'nyttlosen1' } })).status, 400);
     assert.equal((await call('/api/me/password', { cookie: lisa, body: { current: 'lisalosen1', password: 'nyttlosen1' } })).status, 200);
     assert.equal((await call('/api/login', { body: { name: 'Lisa Berg', password: 'lisalosen1' } })).status, 401);
     assert.ok(await login('Lisa Berg', 'nyttlosen1'));
 
-    // Admin gör Lisa till admin och återställer lösenordet
+    // Admin makes Lisa an admin and resets the password
     const id = created.body.user.id;
     assert.equal((await call(`/api/users/${id}`, { method: 'PUT', cookie: admin, body: { role: 'admin', password: 'aterstalld1' } })).status, 200);
     const lisa2 = await login('Lisa Berg', 'aterstalld1');
     assert.equal((await call('/api/users', { cookie: lisa2 })).status, 200);
-    assert.equal((await call(`/api/users/${id}`, { method: 'DELETE', cookie: lisa2 })).status, 400); // inte sig själv
+    assert.equal((await call(`/api/users/${id}`, { method: 'DELETE', cookie: lisa2 })).status, 400); // not themselves
 
-    // Borttagen användare loggas ut direkt
+    // A deleted user is logged out immediately
     assert.equal((await call(`/api/users/${id}`, { method: 'DELETE', cookie: admin })).status, 200);
     assert.equal((await call('/api/me', { cookie: lisa2 })).status, 401);
     assert.equal((await call('/api/login', { body: { name: 'Lisa Berg', password: 'aterstalld1' } })).status, 401);
 
-    // Fast konto kan inte byta lösenord i appen
+    // A fixed account cannot change its password in the app
     assert.equal((await call('/api/me/password', { cookie: admin, body: { current: 'adminpass', password: 'nyttlosen1' } })).status, 400);
   } finally {
     server.close();
   }
 });
 
-test('LinkedIn Setup: bara administratörer får lista kopplade konton', async () => {
+test('LinkedIn Setup: only admins can list linked accounts', async () => {
   const { server, call, login } = await startServer();
   try {
     const admin = await login('Niklas', 'adminpass');
@@ -110,13 +112,13 @@ test('LinkedIn Setup: bara administratörer får lista kopplade konton', async (
   }
 });
 
-test('New Contacts: bara administratörer, och sync + tidslinje via API:t', async () => {
+test('New Contacts: admins only, and sync + timeline via the API', async () => {
   const { server, call, login } = await startServer();
   try {
     const admin = await login('Niklas', 'adminpass');
     let r = await call('/api/v2/new-contacts/sync', { cookie: admin, body: {} });
     assert.equal(r.status, 200);
-    assert.equal(r.body.results[0].baseline, 5); // mock-account: 5 befintliga = utgångsläge
+    assert.equal(r.body.results[0].baseline, 5); // mock-account: 5 existing = baseline
     assert.equal((await call('/api/v2/new-contacts?kind=new_contact', { cookie: admin })).body.items.length, 0);
     r = await call('/api/v2/new-contacts/sync', { cookie: admin, body: {} });
     assert.equal(r.body.results[0].added, 1);
@@ -124,7 +126,7 @@ test('New Contacts: bara administratörer, och sync + tidslinje via API:t', asyn
     assert.equal(tl.items.length, 1);
     assert.equal(tl.items[0].kind, 'new_contact');
     assert.equal(tl.accounts[0].new_count, 1);
-    // ifStale: hoppar över konton som nyss hämtats
+    // ifStale: skips accounts that were just synced
     assert.equal((await call('/api/v2/new-contacts/sync', { cookie: admin, body: { ifStale: true } })).body.results.length, 0);
     await call('/api/users', { cookie: admin, body: { name: 'Bo', password: 'boslosen1' } });
     const bo = await login('Bo', 'boslosen1');
@@ -135,14 +137,14 @@ test('New Contacts: bara administratörer, och sync + tidslinje via API:t', asyn
   }
 });
 
-test('Webhooks: bara administratörer, https krävs i drift, test-anrop', async () => {
+test('Webhooks: admins only, https required in production, test call', async () => {
   const { server, call, login } = await startServer();
   const got = [];
   const receiver = http.createServer((req, res) => { let b = ''; req.on('data', (d) => (b += d)); req.on('end', () => { got.push(JSON.parse(b)); res.end('ok'); }); });
   await new Promise((r) => receiver.listen(0, r));
   try {
     const admin = await login('Niklas', 'adminpass');
-    assert.equal((await call('/api/v2/webhooks', { cookie: admin, body: { name: 'X', url: 'inte en url' } })).status, 400);
+    assert.equal((await call('/api/v2/webhooks', { cookie: admin, body: { name: 'X', url: 'not a url' } })).status, 400);
     const created = await call('/api/v2/webhooks', { cookie: admin, body: { name: 'CRM', url: `http://localhost:${receiver.address().port}/hook` } });
     assert.equal(created.status, 200);
     assert.match(created.body.webhook.secret, /^whsec_/);
@@ -152,7 +154,7 @@ test('Webhooks: bara administratörer, https krävs i drift, test-anrop', async 
     assert.equal(got[0].event, 'new_contact');
     const list = (await call('/api/v2/webhooks', { cookie: admin })).body;
     assert.equal(list.webhooks.length, 1);
-    assert.equal(list.webhooks[0].secret, undefined, 'hemligheten visas inte i listan');
+    assert.equal(list.webhooks[0].secret, undefined, 'the secret is not shown in the list');
     await call('/api/users', { cookie: admin, body: { name: 'Bo', password: 'boslosen1' } });
     const bo = await login('Bo', 'boslosen1');
     assert.equal((await call('/api/v2/webhooks', { cookie: bo })).status, 403);
@@ -161,7 +163,7 @@ test('Webhooks: bara administratörer, https krävs i drift, test-anrop', async 
   }
 });
 
-test('Företagsmatchning: inkommande webhook kräver nyckel och svarar med kontakter', async () => {
+test('Company matching: inbound webhook requires a token and responds with contacts', async () => {
   const { server, call, login } = await startServer();
   try {
     const admin = await login('Niklas', 'adminpass');
@@ -169,7 +171,7 @@ test('Företagsmatchning: inkommande webhook kräver nyckel och svarar med konta
     const token = new URL(info.inboundUrl).searchParams.get('token');
     assert.ok(token.length > 20);
     assert.equal((await call('/api/inbound/company', { body: { company_name: 'Acme' } })).status, 401);
-    assert.equal((await call('/api/inbound/company?token=fel', { body: { company_name: 'Acme' } })).status, 401);
+    assert.equal((await call('/api/inbound/company?token=wrong', { body: { company_name: 'Acme' } })).status, 401);
     assert.equal((await call(`/api/inbound/company?token=${token}`, { body: { foo: 1 } })).status, 400);
     const r = await call(`/api/inbound/company?token=${token}`, { body: { company_name: 'Acme', domain: 'https://www.acme.se/om-oss' } });
     assert.equal(r.status, 200);
@@ -179,24 +181,24 @@ test('Företagsmatchning: inkommande webhook kräver nyckel och svarar med konta
     assert.equal(r.body.company.matched_by, 'domain');
     assert.equal(r.body.connection_count, 2);
     assert.equal(r.body.connections[0].connected_to.account_id, 'mock-account');
-    // Samma företag igen inom ett dygn återanvänder resultatet
+    // The same company again within a day reuses the result
     const again = await call(`/api/inbound/company?token=${token}`, { body: { companyName: 'Acme AB', website: 'acme.se' } });
     assert.equal(again.body.reused, true);
     assert.equal(again.body.lookup_id, r.body.lookup_id);
-    // Nyckel i header fungerar också
-    const viaHeader = await fetch(new URL('/api/inbound/company', info.inboundUrl), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ linkedin_url: 'linkedin.com/company/saknas' }) });
+    // A token in the header works too
+    const viaHeader = await fetch(new URL('/api/inbound/company', info.inboundUrl), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ linkedin_url: 'linkedin.com/company/missing' }) });
     const vb = await viaHeader.json();
     assert.equal(vb.company.matched_by, 'linkedin_url');
     assert.equal(vb.connection_count, 0);
-    // Ny nyckel: den gamla slutar gälla
+    // New token: the old one stops working
     await call('/api/v2/companies/token', { cookie: admin, body: {} });
     assert.equal((await call(`/api/inbound/company?token=${token}`, { body: { company_name: 'Acme' } })).status, 401);
-    // Lista och detaljer
+    // List and details
     const list = (await call('/api/v2/companies', { cookie: admin })).body.lookups;
     assert.equal(list.length, 2);
     const detail = (await call(`/api/v2/companies/${r.body.lookup_id}`, { cookie: admin })).body;
     assert.equal(detail.matches.length, 2);
-    // Vanlig användare har ingen åtkomst
+    // A regular user has no access
     await call('/api/users', { cookie: admin, body: { name: 'Bo', password: 'boslosen1' } });
     const bo = await login('Bo', 'boslosen1');
     assert.equal((await call('/api/v2/companies', { cookie: bo })).status, 403);

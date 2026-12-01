@@ -1,5 +1,5 @@
-// Databaslager för Postgres (Supabase i drift). Utan DATABASE_URL används PGlite, en inbyggd
-// Postgres, så att appen och testerna kan köras lokalt utan Supabase.
+// Database layer for Postgres (Supabase in production). Without DATABASE_URL, PGlite (an embedded
+// Postgres) is used so the app and the tests can run locally without Supabase.
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS contacts (
@@ -59,7 +59,7 @@ const SCHEMA = `
   );
   CREATE UNIQUE INDEX IF NOT EXISTS users_name_lower ON users (lower(name));
 
-  -- Version 2: kontakter som upptäckts på de kopplade LinkedIn-kontona (för tidslinjen New Contacts)
+  -- Version 2: connections detected on the linked LinkedIn accounts (for the New Contacts timeline)
   CREATE TABLE IF NOT EXISTS linkedin_connections (
     id SERIAL PRIMARY KEY,
     account_id TEXT NOT NULL,
@@ -69,7 +69,7 @@ const SCHEMA = `
     job_title TEXT NOT NULL DEFAULT '',
     profile_picture TEXT NOT NULL DEFAULT '',
     member_urn TEXT,
-    -- true = fanns redan vid första hämtningen (utgångsläge, visas inte i tidslinjen)
+    -- true = already existed at the first sync (baseline, not shown in the timeline)
     baseline BOOLEAN NOT NULL DEFAULT false,
     -- sync | webhook
     source TEXT NOT NULL DEFAULT 'sync',
@@ -89,7 +89,7 @@ const SCHEMA = `
   ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS feed_synced_at TIMESTAMPTZ;
   ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS feed_error TEXT;
 
-  -- Version 2: kontakternas aktiviteter (flöde och bevakade kontakter)
+  -- Version 2: contacts' activities (feed and watched contacts)
   CREATE TABLE IF NOT EXISTS linkedin_activities (
     id SERIAL PRIMARY KEY,
     activity_key TEXT NOT NULL UNIQUE,
@@ -130,7 +130,7 @@ const SCHEMA = `
     activity_count INTEGER NOT NULL DEFAULT 0
   );
 
-  -- Version 2: företagsmatchning (företag in via webhook -> vilka kontakter jobbar där)
+  -- Version 2: company matching (company in via webhook -> which connections work there)
   CREATE TABLE IF NOT EXISTS company_lookups (
     id SERIAL PRIMARY KEY,
     -- webhook | manual
@@ -168,13 +168,13 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS company_lookup_matches_lookup ON company_lookup_matches (lookup_id);
 
-  -- Version 2: utgående webhooks för nya kontakter
+  -- Version 2: outgoing webhooks for new contacts
   CREATE TABLE IF NOT EXISTS outgoing_webhooks (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL DEFAULT 'Webhook',
     url TEXT NOT NULL,
     secret TEXT NOT NULL,
-    -- NULL = alla LinkedIn-konton
+    -- NULL = all LinkedIn accounts
     account_id TEXT,
     enabled BOOLEAN NOT NULL DEFAULT true,
     created_by TEXT NOT NULL DEFAULT '',
@@ -205,7 +205,7 @@ const SCHEMA = `
   );
 `;
 
-/** Gemensamt gränssnitt: all(sql, params), get(sql, params), run(sql, params) -> antal påverkade rader. */
+/** Common interface: all(sql, params), get(sql, params), run(sql, params) -> number of affected rows. */
 function wrap(queryFn, closeFn) {
   return {
     async all(sql, params = []) { return (await queryFn(sql, params)).rows; },
@@ -218,7 +218,7 @@ function wrap(queryFn, closeFn) {
 async function connectPostgres(url) {
   const { Pool } = require('pg');
   const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
-  // Supabase kräver SSL. sslmode i URL:en tas bort så att SSL-inställningen nedan gäller.
+  // Supabase requires SSL. sslmode is removed from the URL so the SSL setting below applies.
   const connectionString = url.replace(/([?&])sslmode=[^&]*&?/, '$1').replace(/[?&]$/, '');
   const pool = new Pool({
     connectionString,
@@ -236,8 +236,8 @@ async function connectPglite(dataDir) {
 }
 
 /**
- * Öppnar databasen och skapar tabellerna om de saknas.
- * url: Postgres-URL (Supabase) eller tom för PGlite. pgliteDir: katalog för lokal PGlite, tom = i minnet.
+ * Opens the database and creates the tables if they are missing.
+ * url: Postgres URL (Supabase) or empty for PGlite. pgliteDir: directory for local PGlite, empty = in memory.
  */
 async function openDb({ url, pgliteDir } = {}) {
   const db = url ? await connectPostgres(url) : await connectPglite(pgliteDir);
@@ -250,19 +250,19 @@ async function openDb({ url, pgliteDir } = {}) {
 async function seedTemplates(db) {
   const rows = [
     [
-      'Bekräftelse på bokat möte',
-      'Hej {förnamn}!\n\nTack för att du tog dig tid att prata med {bokare} – jag ser fram emot vårt möte {mötesdatum} kl. {mötestid}.\n\nHör gärna av dig här om något dyker upp innan dess.\n\nVänliga hälsningar',
-      'Hej {förnamn}! Vi har ett möte inbokat {mötesdatum} – ser fram emot att ses. Connectar gärna här i förväg.',
+      'Meeting confirmation',
+      "Hi {firstname},\n\nThanks for taking the time to talk with {booker} – I'm looking forward to our meeting on {meetingdate} at {meetingtime}.\n\nFeel free to message me here if anything comes up before then.\n\nBest regards",
+      'Hi {firstname}! We have a meeting booked on {meetingdate} – looking forward to it. Would be great to connect here beforehand.',
     ],
     [
-      'Kort hälsning inför mötet',
-      'Hej {förnamn}, kul att vi ska ses {mötesdatum}! Säg till om det är något särskilt du vill att vi tar upp.',
-      'Hej {förnamn}! Ser fram emot vårt möte {mötesdatum}.',
+      'Quick hello before the meeting',
+      "Hi {firstname}, great that we're meeting on {meetingdate}! Let me know if there's anything in particular you'd like us to cover.",
+      'Hi {firstname}! Looking forward to our meeting on {meetingdate}.',
     ],
     [
-      'Möte med agenda',
-      'Hej {förnamn}!\n\nVi ses {mötesdatum} kl. {mötestid}. Mitt förslag på agenda:\n\n1. Kort om {företag} och era utmaningar\n2. Hur vi kan hjälpa till\n3. Nästa steg\n\nLägg gärna till något om du vill.\n\nHälsningar',
-      '',
+      'Meeting with agenda',
+      "Hi {firstname},\n\nSee you on {meetingdate} at {meetingtime}. Here's my suggested agenda:\n\n1. A quick look at {company} and your current challenges\n2. How we can help\n3. Next steps\n\nFeel free to add anything you'd like to discuss.\n\nBest regards",
+      "Hi {firstname}! Looking forward to our meeting on {meetingdate} – I'd like to connect here so I can share the agenda.",
     ],
   ];
   let i = 1;

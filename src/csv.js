@@ -1,5 +1,5 @@
-// Enkel CSV-tolkning för ringlistor. Klarar komma, semikolon (svensk Excel) och tab,
-// citattecken, radbrytningar inom citat och BOM.
+// Simple CSV parsing for call lists. Handles comma, semicolon (Swedish Excel) and tab,
+// quotes, line breaks inside quotes and BOM.
 
 function detectDelimiter(firstLine) {
   const counts = { ';': 0, ',': 0, '\t': 0 };
@@ -38,14 +38,14 @@ function parseCsv(text) {
 }
 
 const HEADER_ALIASES = {
-  first_name: ['förnamn', 'fornamn', 'first name', 'firstname', 'first_name', 'given name'],
-  last_name: ['efternamn', 'last name', 'lastname', 'last_name', 'surname', 'family name'],
-  full_name: ['namn', 'name', 'full name', 'fullname', 'full_name', 'kontakt', 'kontaktperson'],
-  company: ['företag', 'foretag', 'bolag', 'company', 'organisation', 'organization', 'company name'],
-  title: ['titel', 'title', 'roll', 'befattning', 'job title', 'position'],
-  linkedin_url: ['linkedin', 'linkedin url', 'linkedin_url', 'linkedin-url', 'linkedin profil', 'linkedin-profil', 'profile url', 'profile_url', 'profil', 'url'],
-  email: ['e-post', 'epost', 'email', 'e-mail', 'mail'],
-  phone: ['telefon', 'tel', 'phone', 'mobil', 'mobile', 'telefonnummer', 'phone number'],
+  first_name: ['förnamn', 'fornamn', 'first name', 'firstname', 'first_name', 'given name', 'first'],
+  last_name: ['efternamn', 'last name', 'lastname', 'last_name', 'surname', 'family name', 'last'],
+  full_name: ['namn', 'name', 'full name', 'fullname', 'full_name', 'kontakt', 'kontaktperson', 'contact', 'contact name', 'contact person'],
+  company: ['företag', 'foretag', 'bolag', 'company', 'organisation', 'organization', 'company name', 'company_name', 'employer'],
+  title: ['titel', 'title', 'roll', 'befattning', 'job title', 'job_title', 'jobtitle', 'position', 'role'],
+  linkedin_url: ['linkedin', 'linkedin url', 'linkedin_url', 'linkedin-url', 'linkedin profil', 'linkedin-profil', 'profile url', 'profile_url', 'profil', 'profile', 'linkedin profile', 'linkedin profile url', 'url'],
+  email: ['e-post', 'epost', 'email', 'e-mail', 'mail', 'email address', 'e-mail address'],
+  phone: ['telefon', 'tel', 'phone', 'mobil', 'mobile', 'telefonnummer', 'phone number', 'mobile phone', 'telephone'],
 };
 
 function mapHeader(header) {
@@ -54,7 +54,7 @@ function mapHeader(header) {
   return null;
 }
 
-/** Normaliserar en LinkedIn-profil-URL till https://www.linkedin.com/in/<slug>. Returnerar null om ogiltig. */
+/** Normalizes a LinkedIn profile URL to https://www.linkedin.com/in/<slug>. Returns null if invalid. */
 function normalizeLinkedinUrl(value) {
   if (!value) return null;
   let v = String(value).trim();
@@ -73,14 +73,14 @@ function normalizeLinkedinUrl(value) {
   return `https://www.linkedin.com${u.pathname.replace(/\/$/, '')}`;
 }
 
-/** Tolkar CSV-text till kontaktobjekt. Returnerar { contacts, skipped, unknownHeaders }. */
+/** Parses CSV text into contact objects. Returns { contacts, skipped, unknownHeaders }. */
 function csvToContacts(text) {
   const rows = parseCsv(text);
   if (rows.length === 0) return { contacts: [], skipped: [], unknownHeaders: [] };
   const headers = rows[0].map(mapHeader);
   const unknownHeaders = rows[0].filter((_, i) => !headers[i]).map((h) => h.trim()).filter(Boolean);
   if (!headers.some(Boolean)) {
-    throw new Error('Hittade inga kända kolumnrubriker. Första raden måste innehålla t.ex. Förnamn, Efternamn, Företag, LinkedIn.');
+    throw new Error('No recognized column headers found. The first row must contain e.g. First name, Last name, Company, LinkedIn.');
   }
   const contacts = [];
   const skipped = [];
@@ -94,10 +94,10 @@ function csvToContacts(text) {
       first = parts.shift() || '';
       last = parts.join(' ');
     }
-    if (!first && !last) { skipped.push({ row: idx + 2, reason: 'Namn saknas' }); return; }
+    if (!first && !last) { skipped.push({ row: idx + 2, reason: 'Name is missing' }); return; }
     const rawUrl = rec.linkedin_url || '';
     const linkedin_url = normalizeLinkedinUrl(rawUrl);
-    if (rawUrl && !linkedin_url) skipped.push({ row: idx + 2, reason: `Ogiltig LinkedIn-URL "${rawUrl}" – kontakten importerades utan URL` });
+    if (rawUrl && !linkedin_url) skipped.push({ row: idx + 2, reason: `Invalid LinkedIn URL "${rawUrl}" – the contact was imported without a URL` });
     contacts.push({
       first_name: first,
       last_name: last,

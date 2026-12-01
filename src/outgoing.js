@@ -1,23 +1,23 @@
-// Version 2: utgående webhooks. Varje ny kontakt i New Contacts skickas som JSON (POST) till de
-// webhooks administratören lagt in. Anropen signeras med HMAC-SHA256 och misslyckade leveranser
-// försöks igen (vid nästa hämtning, knappen i appen eller den dagliga kontrollen).
+// Version 2: outgoing webhooks. Every new contact in New Contacts is sent as JSON (POST) to the
+// webhooks the admin has added. Requests are signed with HMAC-SHA256 and failed deliveries are
+// retried (on the next sync, via the button in the app or the daily check).
 
 const crypto = require('node:crypto');
 const { httpError } = require('./outreach');
 
 const MAX_ATTEMPTS = 6;
 const TIMEOUT_MS = 8000;
-const RETRY_DELAYS_MIN = [1, 5, 30, 120, 720]; // väntetid före försök 2, 3, 4, 5, 6
+const RETRY_DELAYS_MIN = [1, 5, 30, 120, 720]; // wait before attempts 2, 3, 4, 5, 6
 
 function validateWebhookUrl(value, { allowHttp = false } = {}) {
   let u;
-  try { u = new URL(String(value || '').trim()); } catch { throw httpError(400, 'Ogiltig adress. Den ska börja med https://'); }
-  if (u.protocol !== 'https:' && !(allowHttp && u.protocol === 'http:')) throw httpError(400, 'Adressen måste börja med https://');
-  if (u.username || u.password) throw httpError(400, 'Lägg inte användarnamn eller lösenord i adressen.');
+  try { u = new URL(String(value || '').trim()); } catch { throw httpError(400, 'Invalid URL. It should start with https://'); }
+  if (u.protocol !== 'https:' && !(allowHttp && u.protocol === 'http:')) throw httpError(400, 'The URL must start with https://');
+  if (u.username || u.password) throw httpError(400, 'Do not put a username or password in the URL.');
   return u.toString();
 }
 
-/** Signatur som mottagaren kan kontrollera: hex(HMAC-SHA256(secret, "<timestamp>.<body>")). */
+/** Signature the receiver can verify: hex(HMAC-SHA256(secret, "<timestamp>.<body>")). */
 function signPayload(secret, timestamp, body) {
   return crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
 }
@@ -56,11 +56,11 @@ function createOutgoingService({ db, fetchImpl = fetch, allowHttp = false, log =
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     let text = '';
-    try { text = (await res.text()).slice(0, 300); } catch { /* ignoreras */ }
+    try { text = (await res.text()).slice(0, 300); } catch { /* ignored */ }
     return { ok: res.status >= 200 && res.status < 300, status: res.status, text };
   }
 
-  /** Lägger nya kontakter i kö för alla aktiva webhooks som gäller kontots konto, och skickar direkt. */
+  /** Queues new contacts for all active webhooks that apply to their account, and sends right away. */
   async function dispatch(connectionIds = []) {
     if (!connectionIds.length) return { queued: 0, sent: 0, failed: 0 };
     const queued = await db.run(
@@ -74,7 +74,7 @@ function createOutgoingService({ db, fetchImpl = fetch, allowHttp = false, log =
     return { queued, ...r };
   }
 
-  /** Skickar köade och tidigare misslyckade leveranser vars väntetid har gått ut. */
+  /** Sends queued and previously failed deliveries whose wait time has passed. */
   async function deliverPending({ connectionIds, limit = 50 } = {}) {
     const params = [MAX_ATTEMPTS, limit];
     let extra = '';
@@ -86,7 +86,7 @@ function createOutgoingService({ db, fetchImpl = fetch, allowHttp = false, log =
        ORDER BY d.id LIMIT $2`, params);
     let sent = 0, failed = 0;
     for (const r of rows) {
-      // Lås leveransen så att två samtidiga körningar inte skickar samma kontakt två gånger.
+      // Lock the delivery so two concurrent runs don't send the same contact twice.
       const claimed = await db.run("UPDATE webhook_deliveries SET status = 'sending', last_attempt_at = now() WHERE id = $1 AND status IN ('pending', 'retrying')", [r.delivery_id]);
       if (!claimed) continue;
       const attempts = r.attempts + 1;
@@ -94,7 +94,7 @@ function createOutgoingService({ db, fetchImpl = fetch, allowHttp = false, log =
       try {
         result = await post({ url: r.url, secret: r.secret }, contactPayload(r));
       } catch (err) {
-        result = { ok: false, status: null, text: err.name === 'TimeoutError' ? `Inget svar inom ${TIMEOUT_MS / 1000} s` : err.message };
+        result = { ok: false, status: null, text: err.name === 'TimeoutError' ? `No response within ${TIMEOUT_MS / 1000} s` : err.message };
       }
       if (result.ok) {
         sent++;
@@ -109,24 +109,24 @@ function createOutgoingService({ db, fetchImpl = fetch, allowHttp = false, log =
              next_attempt_at = now() + ($6 || ' minutes')::interval WHERE id = $1`,
           [r.delivery_id, giveUp ? 'failed' : 'retrying', attempts, result.status, (result.status ? `HTTP ${result.status} ` : '') + (result.text || ''), String(delay)]
         );
-        log(`Webhook ${r.url}: leverans ${r.delivery_id} misslyckades (${result.status || result.text})`);
+        log(`Webhook ${r.url}: delivery ${r.delivery_id} failed (${result.status || result.text})`);
       }
     }
-    // Leveranser som fastnat i "sending" (avbruten funktion) släpps efter 5 minuter.
+    // Deliveries stuck in "sending" (interrupted function) are released after 5 minutes.
     await db.run("UPDATE webhook_deliveries SET status = 'retrying' WHERE status = 'sending' AND last_attempt_at < now() - interval '5 minutes'");
     return { sent, failed };
   }
 
   async function sendTest(webhookId) {
     const w = await db.get('SELECT * FROM outgoing_webhooks WHERE id = $1', [webhookId]);
-    if (!w) throw httpError(404, 'Webhooken finns inte.');
-    const sample = { name: 'Testa Testsson', job_title: 'VD på Exempel AB', profile_url: 'https://www.linkedin.com/in/exempel', profile_picture: '',
-      account_id: w.account_id || 'konto-id', account_name: 'Ditt LinkedIn-konto', source: 'sync', detected_at: new Date() };
+    if (!w) throw httpError(404, 'Webhook not found.');
+    const sample = { name: 'Test Testsson', job_title: 'CEO at Example Inc.', profile_url: 'https://www.linkedin.com/in/example', profile_picture: '',
+      account_id: w.account_id || 'account-id', account_name: 'Your LinkedIn account', source: 'sync', detected_at: new Date() };
     try {
       const r = await post(w, contactPayload(sample, { test: true }));
       return { ok: r.ok, status: r.status, response: r.text };
     } catch (err) {
-      return { ok: false, status: null, response: err.name === 'TimeoutError' ? `Inget svar inom ${TIMEOUT_MS / 1000} s` : err.message };
+      return { ok: false, status: null, response: err.name === 'TimeoutError' ? `No response within ${TIMEOUT_MS / 1000} s` : err.message };
     }
   }
 
@@ -156,7 +156,7 @@ function createOutgoingService({ db, fetchImpl = fetch, allowHttp = false, log =
 
   async function update(id, { name, url, accountId, enabled }) {
     const w = await db.get('SELECT * FROM outgoing_webhooks WHERE id = $1', [id]);
-    if (!w) throw httpError(404, 'Webhooken finns inte.');
+    if (!w) throw httpError(404, 'Webhook not found.');
     const row = await db.get(
       'UPDATE outgoing_webhooks SET name = $2, url = $3, account_id = $4, enabled = $5 WHERE id = $1 RETURNING id, name, url, account_id, enabled',
       [id, name !== undefined ? String(name).trim().slice(0, 80) || 'Webhook' : w.name, url !== undefined ? validateWebhookUrl(url, { allowHttp }) : w.url,
@@ -168,7 +168,7 @@ function createOutgoingService({ db, fetchImpl = fetch, allowHttp = false, log =
   async function rotateSecret(id) {
     const secret = 'whsec_' + crypto.randomBytes(24).toString('base64url');
     const row = await db.get('UPDATE outgoing_webhooks SET secret = $2 WHERE id = $1 RETURNING id, secret', [id, secret]);
-    if (!row) throw httpError(404, 'Webhooken finns inte.');
+    if (!row) throw httpError(404, 'Webhook not found.');
     return row;
   }
 
@@ -178,7 +178,7 @@ function createOutgoingService({ db, fetchImpl = fetch, allowHttp = false, log =
 
   async function retry(deliveryId) {
     const n = await db.run("UPDATE webhook_deliveries SET status = 'retrying', attempts = 0, next_attempt_at = NULL WHERE id = $1 AND status IN ('failed', 'retrying')", [deliveryId]);
-    if (!n) throw httpError(409, 'Leveransen kan inte skickas om.');
+    if (!n) throw httpError(409, 'This delivery cannot be resent.');
     return deliverPending();
   }
 

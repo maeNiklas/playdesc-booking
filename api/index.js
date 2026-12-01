@@ -1,4 +1,4 @@
-// Vercel-funktion: alla /api/*-anrop skickas hit (se vercel.json).
+// Vercel function: all /api/* requests are routed here (see vercel.json).
 const { createApp } = require('../src/app');
 const { readConfig, makeContextFactory } = require('../src/config');
 
@@ -7,12 +7,12 @@ try {
   const config = readConfig();
   handler = createApp({ ...config, getCtx: makeContextFactory(config), serveStatic: false });
 } catch (err) {
-  // Saknade inställningar: visa ett begripligt fel i stället för en krasch.
+  // Missing settings: show a clear error instead of crashing.
   console.error(err);
   handler = (req, res) => {
     res.statusCode = 500;
     res.setHeader('content-type', 'application/json; charset=utf-8');
-    res.end(JSON.stringify({ error: `Appen är inte konfigurerad: ${err.message} Lägg till det under Settings → Environment Variables i Vercel och gör en ny deploy.` }));
+    res.end(JSON.stringify({ error: `The app is not configured: ${err.message} Add it under Settings → Environment Variables in Vercel and redeploy.` }));
   };
 }
 

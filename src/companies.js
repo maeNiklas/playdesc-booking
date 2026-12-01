@@ -1,12 +1,12 @@
-// Version 2: företagsmatchning. Ett företag (namn, domän, ev. LinkedIn-adress) kommer in via webhook
-// eller manuellt. Vi tar fram företagets LinkedIn-sida och söker sedan, för varje anslutet LinkedIn-konto,
-// vilka förstagradskontakter som jobbar där nu.
+// Version 2: company matching. A company (name, domain, optional LinkedIn URL) comes in via webhook
+// or manually. We find the company's LinkedIn page and then search, for each connected LinkedIn account,
+// which first-degree connections currently work there.
 
 const { httpError } = require('./outreach');
 
-const PEOPLE_COUNT = 50; // per konto: 5 credits om alla 50 träffar
-const CANDIDATES_TO_VERIFY = 3; // företagssidor som kontrolleras mot domänen (1 credit var)
-const REUSE_WINDOW_HOURS = 24; // samma företag inom ett dygn: återanvänd resultatet i stället för att söka igen
+const PEOPLE_COUNT = 50; // per account: 5 credits if all 50 hit
+const CANDIDATES_TO_VERIFY = 3; // company pages checked against the domain (1 credit each)
+const REUSE_WINDOW_HOURS = 24; // same company within 24 hours: reuse the result instead of searching again
 
 const clip = (s, n = 500) => (s == null ? null : String(s).trim().slice(0, n)) || null;
 
@@ -37,7 +37,7 @@ const simplifyName = (s) => String(s || '').toLowerCase()
   .replace(/\b(ab|aktiebolag|inc|ltd|llc|gmbh|as|oy|group|sverige|sweden|nordic|ab \(publ\)|publ)\b/g, '')
   .replace(/[^a-z0-9åäöæøü]+/g, '');
 
-/** Tolkar inkommande data med flexibla fältnamn (Zapier, Make, n8n, HubSpot …). */
+/** Parses incoming data with flexible field names (Zapier, Make, n8n, HubSpot …). */
 function parseCompanyInput(body = {}) {
   const pick = (...keys) => {
     for (const k of keys) {
@@ -51,19 +51,19 @@ function parseCompanyInput(body = {}) {
   const name = clip(pick('company_name', 'companyName', 'company', 'name', 'foretag', 'företag', 'foretagsnamn', 'företagsnamn'), 200);
   const domainRaw = pick('domain', 'domain_name', 'domainName', 'website', 'website_url', 'websiteUrl', 'url', 'doman', 'domän', 'domännamn');
   const linkedinRaw = pick('linkedin_url', 'linkedinUrl', 'linkedin', 'company_linkedin_url', 'companyLinkedinUrl', 'linkedin_company_url');
-  // En LinkedIn-adress i domänfältet räknas som LinkedIn-adress.
+  // A LinkedIn URL in the domain field counts as a LinkedIn URL.
   const domainIsLinkedin = domainRaw && normalizeCompanyUrl(domainRaw);
   const domain = domainIsLinkedin ? null : normalizeDomain(domainRaw);
   const linkedinUrl = normalizeCompanyUrl(linkedinRaw) || domainIsLinkedin || null;
   if (!name && !domain && !linkedinUrl) {
-    throw httpError(400, 'Ange minst ett av company_name, domain eller linkedin_url.');
+    throw httpError(400, 'Provide at least one of company_name, domain or linkedin_url.');
   }
-  if (linkedinRaw && !linkedinUrl) throw httpError(400, 'linkedin_url ska vara en företagssida, t.ex. https://www.linkedin.com/company/foretaget');
+  if (linkedinRaw && !linkedinUrl) throw httpError(400, 'linkedin_url must be a company page, e.g. https://www.linkedin.com/company/example');
   return { name, domain, linkedinUrl };
 }
 
 function createCompaniesService({ db, linkup, listAccounts, log = console.log }) {
-  /** Tar fram företagets LinkedIn-sida. */
+  /** Finds the company's LinkedIn page. */
   async function resolveCompany(input) {
     const acc = linkup.accountId;
     if (input.linkedinUrl) return { companyUrl: input.linkedinUrl, companyName: input.name, method: 'linkedin_url' };
@@ -77,7 +77,7 @@ function createCompaniesService({ db, linkup, listAccounts, log = console.log })
           if (normalizeDomain(info.websiteUrl) === input.domain || normalizeDomain(info.websiteUrl)?.endsWith('.' + input.domain)) {
             return { companyUrl: normalizeCompanyUrl(c.company_url), companyName: info.name || c.company_name, method: 'domain', website: info.websiteUrl };
           }
-        } catch (err) { log(`Kunde inte läsa företagssidan ${c.company_url}: ${err.message}`); }
+        } catch (err) { log(`Could not read the company page ${c.company_url}: ${err.message}`); }
       }
     }
     if (input.name) {
@@ -85,13 +85,13 @@ function createCompaniesService({ db, linkup, listAccounts, log = console.log })
       const exact = candidates.find((c) => lower(c.company_name) === lower(input.name))
         || candidates.find((c) => simplifyName(c.company_name) === simplifyName(input.name));
       if (exact) return { companyUrl: normalizeCompanyUrl(exact.company_url), companyName: exact.company_name, method: 'name' };
-      // Ingen säker träff på LinkedIn: sök på företagsnamnet direkt i personsökningen.
+      // No reliable match on LinkedIn: search by company name directly in the people search.
       return { companyUrl: null, companyName: input.name, method: 'company_name' };
     }
     return { companyUrl: null, companyName: null, method: 'none' };
   }
 
-  /** Förstagradskontakter på företaget, för varje anslutet LinkedIn-konto. */
+  /** First-degree connections at the company, for each connected LinkedIn account. */
   async function findConnections(resolved) {
     const accounts = await listAccounts();
     const filter = resolved.companyUrl ? { company_url: resolved.companyUrl } : resolved.companyName ? { company_name: resolved.companyName } : null;
@@ -110,7 +110,7 @@ function createCompaniesService({ db, linkup, listAccounts, log = console.log })
 
   async function process(lookupId) {
     const l = await db.get('SELECT * FROM company_lookups WHERE id = $1', [lookupId]);
-    if (!l) throw httpError(404, 'Sökningen finns inte.');
+    if (!l) throw httpError(404, 'Lookup not found.');
     await db.run("UPDATE company_lookups SET status = 'processing', started_at = now(), error = NULL WHERE id = $1", [lookupId]);
     try {
       const resolved = await resolveCompany({ name: l.company_name, domain: l.domain, linkedinUrl: l.linkedin_url });
@@ -130,7 +130,7 @@ function createCompaniesService({ db, linkup, listAccounts, log = console.log })
     return get(lookupId);
   }
 
-  /** Tar emot ett företag. Samma företag inom ett dygn återanvänder det tidigare resultatet. */
+  /** Receives a company. The same company within 24 hours reuses the earlier result. */
   async function receive(input, { source = 'webhook', receivedBy = '', raw = null, force = false } = {}) {
     if (!force) {
       const recent = await db.get(
@@ -160,7 +160,7 @@ function createCompaniesService({ db, linkup, listAccounts, log = console.log })
     return db.all('SELECT * FROM company_lookups ORDER BY COALESCE(last_received_at, received_at) DESC, id DESC LIMIT $1', [Math.min(Number(limit) || 100, 500)]);
   }
 
-  /** Sökningar som fastnat (t.ex. avbruten funktion) körs om. */
+  /** Re-runs lookups that got stuck (e.g. an interrupted function). */
   async function processStale() {
     const rows = await db.all("SELECT id FROM company_lookups WHERE status IN ('pending', 'processing') AND COALESCE(started_at, received_at) < now() - interval '2 minutes' ORDER BY id LIMIT 3");
     for (const r of rows) await process(r.id);
@@ -174,7 +174,7 @@ function createCompaniesService({ db, linkup, listAccounts, log = console.log })
   return { receive, process, get, list, processStale, remove, resolveCompany };
 }
 
-/** Svar till den som anropade webhooken. */
+/** Response to the webhook caller. */
 function lookupResponse(r) {
   if (!r) return null;
   const { lookup: l, matches } = r;

@@ -1,22 +1,22 @@
-// Version 2: kontakternas LinkedIn-aktiviteter till tidslinjen.
+// Version 2: contacts' LinkedIn activities for the timeline.
 //
-// Två källor:
-//  1. Flödet för varje anslutet LinkedIn-konto (get_feed) – kontakternas inlägg och delningar, billigt.
-//  2. Bevakade kontakter – för dem hämtas inlägg/delningar (get_posts med include_reshares),
-//     kommentarer (get_comments) och reaktioner (get_reactions). Görs i omgångar och högst en gång
-//     per dygn och kontakt, eftersom det kostar ca 3 credits per kontakt.
+// Two sources:
+//  1. The feed of each connected LinkedIn account (get_feed) – contacts' posts and reshares, cheap.
+//  2. Watched contacts – for them we fetch posts/reshares (get_posts with include_reshares),
+//     comments (get_comments) and reactions (get_reactions). Done in batches and at most once
+//     per day and contact, since it costs about 3 credits per contact.
 
 const { normalizeLinkedinUrl } = require('./csv');
 
-const FEED_COUNT = 30; // 3 credits per konto och hämtning
+const FEED_COUNT = 30; // 3 credits per account and fetch
 const FEED_MIN_INTERVAL_MS = 10 * 60 * 1000;
-const WATCH_COUNT = 10; // per typ och kontakt: 1 credit per typ
+const WATCH_COUNT = 10; // per type and contact: 1 credit per type
 const WATCH_INTERVAL_MS = 24 * 3600 * 1000;
 const TEXT_MAX = 2000;
 
 const clip = (s, n = TEXT_MAX) => (s == null ? null : String(s).slice(0, n));
 
-/** LinkedIns aktivitets-id innehåller tidpunkten: de översta 41 bitarna är millisekunder sedan 1970. */
+/** LinkedIn's activity id contains the timestamp: the top 41 bits are milliseconds since 1970. */
 function activityIdFrom(value) {
   const m = String(value || '').match(/(?:activity|ugcPost|share)[-:(](\d{15,22})/i);
   return m ? m[1] : null;
@@ -58,11 +58,11 @@ function createActivitiesService({ db, linkup, log = console.log }) {
     return !!row;
   }
 
-  // ---------- 1. Flödet ----------
+  // ---------- 1. The feed ----------
   function feedItemToActivity(item, account) {
     if (!item || item.type === 'sponsored') return null;
     const actor = item.actor || {};
-    if (!actor.profile_url || !/\/in\//.test(actor.profile_url)) return null; // bara personer, inte företagssidor
+    if (!actor.profile_url || !/\/in\//.test(actor.profile_url)) return null; // people only, not company pages
     const id = activityIdFrom(item.url);
     const type = item.reshared || item.type === 'reshared' ? 'reshare' : 'post';
     const actorUrl = normalizeLinkedinUrl(actor.profile_url) || actor.profile_url;
@@ -91,7 +91,7 @@ function createActivitiesService({ db, linkup, log = console.log }) {
         }
       } catch (err) {
         error = String(err.message || err);
-        log(`Kunde inte hämta flödet för ${account.name}: ${error}`);
+        log(`Could not fetch the feed for ${account.name}: ${error}`);
       }
       await db.run(
         `INSERT INTO linkedin_sync (account_id, account_name, feed_synced_at, feed_error) VALUES ($1, $2, now(), $3)
@@ -103,7 +103,7 @@ function createActivitiesService({ db, linkup, log = console.log }) {
     return results;
   }
 
-  // ---------- 2. Bevakade kontakter ----------
+  // ---------- 2. Watched contacts ----------
   async function scanContact(w) {
     const accountId = linkup.accountId;
     const contactUrl = w.profile_url;
@@ -131,12 +131,12 @@ function createActivitiesService({ db, linkup, log = console.log }) {
           text: ownPost || p.is_reshare ? p.text : null,
           postUrl: p.shareUrl, postAuthorName: ownPost ? null : p.actor_name, postText: ownPost ? null : p.text,
           mediaType: p.content?.type || null,
-          // För gillat/kommenterat finns bara inläggets tid, inte när kontakten agerade: visa som ungefärlig.
+          // For likes/comments only the post's time is known, not when the contact acted: show as approximate.
           occurredAt: ownPost || p.is_reshare ? toDate(p.created_time || p.published_at, 's') || timeFromActivityId(id) : null,
           approx: !(ownPost || p.is_reshare),
         });
       }
-    } else errors.push(`inlägg: ${posts.reason.message}`);
+    } else errors.push(`posts: ${posts.reason.message}`);
 
     if (comments.status === 'fulfilled') {
       for (const c of comments.value) {
@@ -153,7 +153,7 @@ function createActivitiesService({ db, linkup, log = console.log }) {
           approx: !c.created_time,
         });
       }
-    } else errors.push(`kommentarer: ${comments.reason.message}`);
+    } else errors.push(`comments: ${comments.reason.message}`);
 
     if (reactions.status === 'fulfilled') {
       for (const r of reactions.value) {
@@ -172,9 +172,9 @@ function createActivitiesService({ db, linkup, log = console.log }) {
           approx: true,
         });
       }
-    } else errors.push(`reaktioner: ${reactions.reason.message}`);
+    } else errors.push(`reactions: ${reactions.reason.message}`);
 
-    // Fyll i namn, titel och bild om kontakten lades till med bara en adress.
+    // Fill in name, title and picture if the contact was added with just a URL.
     const self = [
       ...(comments.status === 'fulfilled' ? comments.value.map((c) => c.commenter) : []),
       ...(reactions.status === 'fulfilled' ? reactions.value.map((r) => r.reactor) : []),
@@ -189,12 +189,12 @@ function createActivitiesService({ db, linkup, log = console.log }) {
 
     let added = 0;
     for (const a of acts) if (await insert(a)) added++;
-    const error = errors.length === 3 ? errors.join('; ') : errors.length ? `Delvis: ${errors.join('; ')}` : null;
+    const error = errors.length === 3 ? errors.join('; ') : errors.length ? `Partial: ${errors.join('; ')}` : null;
     await db.run('UPDATE watched_contacts SET last_scan_at = now(), last_error = $2, activity_count = activity_count + $3 WHERE id = $1', [w.id, error, added]);
     return { added, error };
   }
 
-  /** Går igenom bevakade kontakter som inte hämtats på ett dygn, i en omgång inom tidsbudgeten. */
+  /** Scans watched contacts not fetched in the last day, in one batch within the time budget. */
   async function scanWatched({ maxContacts = 5, timeBudgetMs = 35000, force = false } = {}) {
     if (!linkup.accountId) return { scanned: 0, added: 0, remaining: 0 };
     const due = `last_scan_at IS NULL OR last_scan_at < now() - interval '${Math.round(WATCH_INTERVAL_MS / 1000)} seconds'`;
@@ -236,11 +236,11 @@ function createActivitiesService({ db, linkup, log = console.log }) {
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [on ? '1' : '0']);
   }
 
-  /** Anropas när nya kontakter hittas: bevaka dem automatiskt om det är påslaget. */
+  /** Called when new contacts are found: watch them automatically if enabled. */
   async function onNewContacts(ids) {
     if (!ids.length || !(await getAutoWatch())) return 0;
     const rows = await db.all('SELECT name, profile_url, job_title AS headline, profile_picture AS picture FROM linkedin_connections WHERE id = ANY($1::int[])', [ids]);
-    return addWatched(rows, { addedBy: 'Automatiskt (ny kontakt)', auto: true });
+    return addWatched(rows, { addedBy: 'Automatic (new contact)', auto: true });
   }
 
   async function listWatched() {
@@ -252,7 +252,7 @@ function createActivitiesService({ db, linkup, log = console.log }) {
     await db.run('DELETE FROM watched_contacts WHERE id = $1', [id]);
   }
 
-  /** Gemensam tidslinje: nya kontakter och aktiviteter, nyast först. */
+  /** Combined timeline: new contacts and activities, newest first. */
   async function timeline({ accountId, kind, limit = 200 } = {}) {
     const params = [];
     const where = [];

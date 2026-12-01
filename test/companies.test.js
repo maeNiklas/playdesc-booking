@@ -3,15 +3,15 @@ const assert = require('node:assert/strict');
 const { openDb } = require('../src/db');
 const { createCompaniesService, parseCompanyInput, normalizeDomain, normalizeCompanyUrl, simplifyName } = require('../src/companies');
 
-test('tolkar inkommande företag med olika fältnamn', () => {
+test('parses incoming companies with different field names', () => {
   assert.deepEqual(parseCompanyInput({ company_name: 'Acme AB', domain: 'https://www.Acme.se/kontakt', linkedin_url: 'https://se.linkedin.com/company/Acme/about/' }),
     { name: 'Acme AB', domain: 'acme.se', linkedinUrl: 'https://www.linkedin.com/company/acme' });
   assert.deepEqual(parseCompanyInput({ companyName: 'X', website: 'x.com' }), { name: 'X', domain: 'x.com', linkedinUrl: null });
   assert.deepEqual(parseCompanyInput({ company: { name: 'Y', domain: 'y.io' } }), { name: 'Y', domain: 'y.io', linkedinUrl: null });
   assert.deepEqual(parseCompanyInput({ url: 'https://www.linkedin.com/company/z' }), { name: null, domain: null, linkedinUrl: 'https://www.linkedin.com/company/z' });
-  assert.throws(() => parseCompanyInput({}), /minst ett/);
-  assert.throws(() => parseCompanyInput({ name: 'A', linkedin_url: 'https://www.linkedin.com/in/person' }), /företagssida/);
-  assert.equal(normalizeDomain('inte en domän'), null);
+  assert.throws(() => parseCompanyInput({}), /at least one of company_name, domain or linkedin_url/);
+  assert.throws(() => parseCompanyInput({ name: 'A', linkedin_url: 'https://www.linkedin.com/in/person' }), /must be a company page/);
+  assert.equal(normalizeDomain('not a domain'), null);
   assert.equal(normalizeCompanyUrl('https://example.com/company/x'), null);
   assert.equal(simplifyName('Acme Sverige AB'), simplifyName('ACME'));
 });
@@ -34,14 +34,14 @@ function fakeLinkup({ website = {}, people = {} } = {}) {
     },
     async searchPeopleFor(acc, params) {
       calls.push(['searchPeople', acc, params]);
-      if (acc === 'trasig') throw new Error('Sessionen har gått ut');
-      return (people[acc] || []).map((n) => ({ name: n, job_title: 'Chef', connection_level: '1st degree', profile_url: `https://www.linkedin.com/in/${n}` }));
+      if (acc === 'broken') throw new Error('The session has expired');
+      return (people[acc] || []).map((n) => ({ name: n, job_title: 'Manager', connection_level: '1st degree', profile_url: `https://www.linkedin.com/in/${n}` }));
     },
   };
 }
-const accounts = (...ids) => async () => ids.map((id) => ({ id, name: `Konto ${id}` }));
+const accounts = (...ids) => async () => ids.map((id) => ({ id, name: `Account ${id}` }));
 
-test('verifierar företaget mot domänen och söker förstagradskontakter på alla konton', async () => {
+test('verifies the company against the domain and finds first-degree connections on all accounts', async () => {
   const db = await openDb();
   const linkup = fakeLinkup({ website: { 'https://www.linkedin.com/company/acme/': 'https://www.acme.se' }, people: { a1: ['anna'], a2: ['bo', 'cia'] } });
   const svc = createCompaniesService({ db, linkup, listAccounts: accounts('a1', 'a2'), log: () => {} });
@@ -56,7 +56,7 @@ test('verifierar företaget mot domänen och söker förstagradskontakter på al
   assert.deepEqual(search[0][2], { company_url: 'https://www.linkedin.com/company/acme', network: 'F', count: 50 });
 });
 
-test('med LinkedIn-adress behövs ingen företagssökning', async () => {
+test('with a LinkedIn URL no company search is needed', async () => {
   const db = await openDb();
   const linkup = fakeLinkup({ people: { a1: ['anna'] } });
   const svc = createCompaniesService({ db, linkup, listAccounts: accounts('a1'), log: () => {} });
@@ -65,7 +65,7 @@ test('med LinkedIn-adress behövs ingen företagssökning', async () => {
   assert.ok(!linkup.calls.some((c) => c[0] === 'searchCompanies' || c[0] === 'getCompany'));
 });
 
-test('utan säker företagsträff söks på företagsnamnet', async () => {
+test('without a reliable company match, the company name is searched', async () => {
   const db = await openDb();
   const linkup = fakeLinkup({ people: { a1: ['anna'] } });
   const svc = createCompaniesService({ db, linkup, listAccounts: accounts('a1'), log: () => {} });
@@ -73,21 +73,21 @@ test('utan säker företagsträff söks på företagsnamnet', async () => {
   assert.equal(r.lookup.match_method, 'company_name');
   assert.equal(r.lookup.company_url, null);
   assert.deepEqual(linkup.calls.find((c) => c[0] === 'searchPeople')[2], { company_name: 'Helt Annat Bolag', network: 'F', count: 50 });
-  assert.equal(linkup.calls.filter((c) => c[0] === 'getCompany').length, 2, 'kontrollerar högst 3 kandidater mot domänen');
+  assert.equal(linkup.calls.filter((c) => c[0] === 'getCompany').length, 2, 'checks at most 3 candidates against the domain');
 });
 
-test('namnträff utan domän, och fel på ett konto stoppar inte de andra', async () => {
+test('name match without domain, and an error on one account does not stop the others', async () => {
   const db = await openDb();
   const linkup = fakeLinkup({ people: { a1: ['anna'] } });
-  const svc = createCompaniesService({ db, linkup, listAccounts: accounts('a1', 'trasig'), log: () => {} });
+  const svc = createCompaniesService({ db, linkup, listAccounts: accounts('a1', 'broken'), log: () => {} });
   const r = await svc.receive({ name: 'Acme Sverige AB', domain: null, linkedinUrl: null });
   assert.equal(r.lookup.match_method, 'name');
   assert.equal(r.lookup.status, 'done');
   assert.equal(r.matches.length, 1);
-  assert.match(r.lookup.error, /Konto trasig: Sessionen har gått ut/);
+  assert.match(r.lookup.error, /Account broken: The session has expired/);
 });
 
-test('återanvänder resultat inom ett dygn men kan tvingas att söka igen', async () => {
+test('reuses results within a day but can be forced to search again', async () => {
   const db = await openDb();
   const linkup = fakeLinkup({ people: { a1: ['anna'] } });
   const svc = createCompaniesService({ db, linkup, listAccounts: accounts('a1'), log: () => {} });
@@ -102,7 +102,7 @@ test('återanvänder resultat inom ett dygn men kan tvingas att söka igen', asy
   assert.notEqual(forced.lookup.id, first.lookup.id);
 });
 
-test('exakt namnträff går före förenklad', async () => {
+test('exact name match takes precedence over simplified', async () => {
   const db = await openDb();
   const linkup = fakeLinkup({ people: { a1: [] } });
   const svc = createCompaniesService({ db, linkup, listAccounts: accounts('a1'), log: () => {} });

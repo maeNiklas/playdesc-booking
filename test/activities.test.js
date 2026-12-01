@@ -7,7 +7,7 @@ const { createLinkupClient } = require('../src/linkup');
 
 const idAt = (ms) => (BigInt(ms) << 22n).toString();
 
-test('avkodar tid ur LinkedIns aktivitets-id', () => {
+test('decodes the time from LinkedIn activity ids', () => {
   const t = Date.UTC(2026, 10, 30, 12, 0, 0);
   const id = idAt(t);
   assert.equal(activityIdFrom(`https://www.linkedin.com/posts/x_y-activity-${id}-TZ0m`), id);
@@ -27,8 +27,8 @@ function fakeLinkup() {
     async getFeed(acc) {
       calls.push(['feed', acc]);
       return [
-        { type: 'regular', actor: { name: 'Sara', profile_url: 'https://www.linkedin.com/in/sara/' }, commentary: 'Hej', url: `https://www.linkedin.com/posts/sara_x-activity-${idAt(t)}-a` },
-        { type: 'reshared', reshared: true, actor: { name: 'Johan', profile_url: 'https://www.linkedin.com/in/johan' }, commentary: 'Läs', url: `https://www.linkedin.com/posts/y-activity-${idAt(t - 1000)}-b` },
+        { type: 'regular', actor: { name: 'Sara', profile_url: 'https://www.linkedin.com/in/sara/' }, commentary: 'Hello', url: `https://www.linkedin.com/posts/sara_x-activity-${idAt(t)}-a` },
+        { type: 'reshared', reshared: true, actor: { name: 'Johan', profile_url: 'https://www.linkedin.com/in/johan' }, commentary: 'Read this', url: `https://www.linkedin.com/posts/y-activity-${idAt(t - 1000)}-b` },
         { type: 'sponsored', actor: { name: 'Ad', profile_url: 'https://www.linkedin.com/in/ad' }, url: 'u1' },
         { type: 'regular', actor: { name: 'Bolag', profile_url: 'https://www.linkedin.com/company/bolag' }, url: 'u2' },
       ];
@@ -36,8 +36,8 @@ function fakeLinkup() {
     async getProfilePosts(acc, url) {
       calls.push(['posts', acc, url]);
       return [
-        { activity_id: idAt(t), shareUrl: `https://www.linkedin.com/posts/sara_x-activity-${idAt(t)}-a`, text: 'Hej', actor_name: 'Sara', actor_profile_url: url, created_time: Math.floor(t / 1000) },
-        { activity_id: idAt(t - 5000), shareUrl: 'https://www.linkedin.com/posts/other', text: 'Annans inlägg', actor_name: 'Erik', activity_header: 'Sara likes this' },
+        { activity_id: idAt(t), shareUrl: `https://www.linkedin.com/posts/sara_x-activity-${idAt(t)}-a`, text: 'Hello', actor_name: 'Sara', actor_profile_url: url, created_time: Math.floor(t / 1000) },
+        { activity_id: idAt(t - 5000), shareUrl: 'https://www.linkedin.com/posts/other', text: "Someone else's post", actor_name: 'Erik', activity_header: 'Sara likes this' },
       ];
     },
     async getProfileComments(acc, url) {
@@ -51,7 +51,7 @@ function fakeLinkup() {
   };
 }
 
-test('flödet: hoppar över annonser och företagssidor, sätter tid och dubblerar inte', async () => {
+test('feed: skips ads and company pages, sets the time and does not duplicate', async () => {
   const db = await openDb();
   const linkup = fakeLinkup();
   const svc = createActivitiesService({ db, linkup, log: () => {} });
@@ -59,7 +59,7 @@ test('flödet: hoppar över annonser och företagssidor, sätter tid och dubbler
   assert.equal(r[0].added, 2);
   r = await svc.syncFeeds([{ id: 'a1', name: 'Niklas' }]);
   assert.equal(r[0].added, 0);
-  // ifStale: hämtar inte igen direkt
+  // ifStale: does not fetch again right away
   linkup.calls.length = 0;
   await svc.syncFeeds([{ id: 'a1', name: 'Niklas' }], { ifStale: true });
   assert.equal(linkup.calls.length, 0);
@@ -70,17 +70,17 @@ test('flödet: hoppar över annonser och företagssidor, sätter tid och dubbler
   assert.ok(Math.abs(new Date(post.at).getTime() - (Date.now() - 3600e3)) < 5000);
 });
 
-test('bevakad kontakt: inlägg, gillande, kommentar och reaktion – samma inlägg som i flödet visas en gång', async () => {
+test('watched contact: post, like, comment and reaction – the same post as in the feed shows once', async () => {
   const db = await openDb();
   const linkup = fakeLinkup();
   const svc = createActivitiesService({ db, linkup, log: () => {} });
   await svc.syncFeeds([{ id: 'a1', name: 'Niklas' }]);
   assert.equal(await svc.addWatched([{ profile_url: 'linkedin.com/in/sara', name: 'Sara' }]), 1);
-  assert.equal(await svc.addWatched([{ profile_url: 'https://www.linkedin.com/in/sara/' }]), 0, 'ingen dubblett');
+  assert.equal(await svc.addWatched([{ profile_url: 'https://www.linkedin.com/in/sara/' }]), 0, 'no duplicate');
   const r = await svc.scanWatched();
   assert.equal(r.scanned, 1);
   assert.equal(r.remaining, 0);
-  assert.equal(r.added, 3); // inlägget fanns redan från flödet
+  assert.equal(r.added, 3); // the post already came from the feed
   assert.deepEqual(linkup.calls.filter((c) => c[0] !== 'feed').map((c) => c[1]), ['main', 'main', 'main']);
   const items = await svc.timeline();
   const kinds = items.map((i) => i.kind).sort();
@@ -90,15 +90,15 @@ test('bevakad kontakt: inlägg, gillande, kommentar och reaktion – samma inlä
   assert.equal(reaction.post_author_name, 'Ida');
   assert.equal(items.find((i) => i.kind === 'comment').text, 'Grattis!');
   assert.equal(items.find((i) => i.kind === 'post').watched, true);
-  // Inom ett dygn hämtas kontakten inte igen
+  // Within a day the contact is not fetched again
   linkup.calls.length = 0;
   assert.equal((await svc.scanWatched()).scanned, 0);
   assert.equal(linkup.calls.length, 0);
-  // Filtrera på typ
+  // Filter by type
   assert.equal((await svc.timeline({ kind: 'comment' })).length, 1);
 });
 
-test('fel för en del av hämtningen sparas men resten kommer in', async () => {
+test('an error in part of the fetch is saved but the rest comes in', async () => {
   const db = await openDb();
   const linkup = fakeLinkup();
   linkup.getProfileReactions = async () => { throw new Error('Rate limit'); };
@@ -107,30 +107,30 @@ test('fel för en del av hämtningen sparas men resten kommer in', async () => {
   const r = await svc.scanWatched();
   assert.equal(r.added, 3);
   const { watched } = await svc.listWatched();
-  assert.match(watched[0].last_error, /Delvis: reaktioner: Rate limit/);
+  assert.match(watched[0].last_error, /Partial: reactions: Rate limit/);
 });
 
-test('automatisk bevakning av nya kontakter och gemensam tidslinje', async () => {
+test('auto-watch of new contacts and combined timeline', async () => {
   const db = await openDb();
   const linkup = fakeLinkup();
-  const lists = { a1: [{ name: 'Gammal', profile_url: 'https://www.linkedin.com/in/gammal' }] };
+  const lists = { a1: [{ name: 'Old', profile_url: 'https://www.linkedin.com/in/old' }] };
   linkup.listAccounts = async () => ({ items: [{ account_id: 'a1', account_name: 'Niklas', platform: 'linkedin', status: 'connected' }] });
   linkup.listConnections = async (id) => ({ connections: lists[id], hasMore: false });
   const svc = createActivitiesService({ db, linkup, log: () => {} });
   const conns = createConnectionsService({ db, linkup, onNewContacts: (ids) => svc.onNewContacts(ids), log: () => {} });
   await conns.syncAll();
   await svc.setAutoWatch(true);
-  lists.a1 = [{ name: 'Ny Person', profile_url: 'https://www.linkedin.com/in/ny-person', job_title: 'VD' }, ...lists.a1];
+  lists.a1 = [{ name: 'New Person', profile_url: 'https://www.linkedin.com/in/new-person', job_title: 'CEO' }, ...lists.a1];
   await conns.syncAll();
   const { watched, autoWatch } = await svc.listWatched();
   assert.equal(autoWatch, true);
-  assert.deepEqual(watched.map((w) => [w.name, w.auto]), [['Ny Person', true]]);
+  assert.deepEqual(watched.map((w) => [w.name, w.auto]), [['New Person', true]]);
   const tl = await svc.timeline();
   assert.equal(tl[0].kind, 'new_contact');
   assert.equal(tl[0].watched, true);
 });
 
-test('klienten anropar rätt actions', async () => {
+test('the client calls the right actions', async () => {
   const sent = [];
   const fetchImpl = async (url, init) => {
     sent.push({ url, body: JSON.parse(init.body) });

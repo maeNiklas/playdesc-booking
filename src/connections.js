@@ -1,20 +1,20 @@
-// Version 2: upptäck nya LinkedIn-kontakter på alla kopplade konton.
+// Version 2: detect new LinkedIn connections on all linked accounts.
 //
-// LinkupAPI:s list_connections ger kontakterna med de senast tillagda först, men utan datum. Vi sparar
-// därför en ögonblicksbild per konto och räknar varje kontakt som inte fanns förut som ny, med tiden då
-// den upptäcktes. Första hämtningen för ett konto sparas som utgångsläge och visas inte i tidslinjen.
+// LinkupAPI's list_connections returns connections most recently added first, but without dates. So we
+// keep a snapshot per account and count every connection not seen before as new, with the time it was
+// detected. The first sync for an account is stored as a baseline and is not shown in the timeline.
 
 const { normalizeLinkedinUrl } = require('./csv');
 
-const PAGE_SIZE = 100; // 2 credits per sida
-const MAX_PAGES = 5; // högst 500 nya kontakter per konto och hämtning
-const MIN_SYNC_INTERVAL_MS = 10 * 60 * 1000; // automatisk hämtning högst var 10:e minut
+const PAGE_SIZE = 100; // 2 credits per page
+const MAX_PAGES = 5; // at most 500 new connections per account and sync
+const MIN_SYNC_INTERVAL_MS = 10 * 60 * 1000; // automatic sync at most every 10 minutes
 
 function createConnectionsService({ db, linkup, onNewContacts = async () => {}, log = console.log }) {
-  // Meddela t.ex. utgående webhooks om nya kontakter. Fel här får aldrig stoppa hämtningen.
+  // Notify e.g. outgoing webhooks about new contacts. Errors here must never stop the sync.
   async function notify(ids) {
     if (!ids.length) return;
-    try { await onNewContacts(ids); } catch (err) { log(`Kunde inte skicka nya kontakter vidare: ${err.message}`); }
+    try { await onNewContacts(ids); } catch (err) { log(`Could not forward new contacts: ${err.message}`); }
   }
 
   const keyOf = (c) => normalizeLinkedinUrl(c.profile_url) || (c.member_urn ? `urn:${c.member_urn}` : null);
@@ -30,7 +30,7 @@ function createConnectionsService({ db, linkup, onNewContacts = async () => {}, 
     return row ? row.id : false;
   }
 
-  /** Hämtar de senaste kontakterna för ett konto och sparar de som är nya. */
+  /** Fetches the latest connections for an account and saves the new ones. */
   async function syncAccount(account) {
     const state = await db.get('SELECT * FROM linkedin_sync WHERE account_id = $1', [account.id]);
     const firstSync = !state || !state.baseline_at;
@@ -43,7 +43,7 @@ function createConnectionsService({ db, linkup, onNewContacts = async () => {}, 
         for (const c of connections) {
           const id = await insert(account, c, { baseline: firstSync, source: 'sync' });
           if (id) { added++; if (!firstSync) newIds.push(id); }
-          else hitKnown = true; // listan är sorterad nyast först: allt efter en känd kontakt är äldre
+          else hitKnown = true; // the list is sorted newest first: everything after a known connection is older
           if (hitKnown && !firstSync) break;
         }
         if (hitKnown || !hasMore) break;
@@ -62,12 +62,12 @@ function createConnectionsService({ db, linkup, onNewContacts = async () => {}, 
          ON CONFLICT (account_id) DO UPDATE SET account_name = EXCLUDED.account_name, last_sync_at = now(), last_error = EXCLUDED.last_error`,
         [account.id, account.name || '', String(err.message || err)]
       );
-      log(`Kunde inte hämta kontakter för ${account.name || account.id}: ${err.message}`);
+      log(`Could not fetch connections for ${account.name || account.id}: ${err.message}`);
       return { accountId: account.id, name: account.name, added: 0, baseline: 0, error: err.message };
     }
   }
 
-  /** Alla anslutna LinkedIn-konton hos LinkupAPI. */
+  /** All connected LinkedIn accounts in LinkupAPI. */
   async function linkedinAccounts() {
     const { items } = await linkup.listAccounts();
     return items
@@ -75,7 +75,7 @@ function createConnectionsService({ db, linkup, onNewContacts = async () => {}, 
       .map((a) => ({ id: a.account_id, name: a.account_name || a.account_id }));
   }
 
-  /** Hämtar nya kontakter för alla konton. Med { ifStale: true } hoppas konton över som hämtats nyss. */
+  /** Fetches new connections for all accounts. With { ifStale: true }, recently synced accounts are skipped. */
   async function syncAll({ ifStale = false } = {}) {
     const accounts = await linkedinAccounts();
     const results = [];
@@ -89,13 +89,13 @@ function createConnectionsService({ db, linkup, onNewContacts = async () => {}, 
     return results;
   }
 
-  /** Från webhooken accepted_invitation: registrera kontakterna direkt. */
+  /** From the accepted_invitation webhook: record the connections right away. */
   async function recordAccepted(accountId, accountName, newConnections = []) {
     const known = await db.get('SELECT account_name FROM linkedin_sync WHERE account_id = $1', [accountId]);
     let added = 0;
     const newIds = [];
     for (const c of newConnections) {
-      // Innan utgångsläget finns kan vi inte avgöra vad som är nytt – webhooken säger dock att de är nya.
+      // Before there is a baseline we can't tell what is new – but the webhook says they are new.
       const id = await insert({ id: accountId, name: accountName || known?.account_name || '' }, c, { baseline: false, source: 'webhook' });
       if (id) { added++; newIds.push(id); }
     }

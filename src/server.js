@@ -1,4 +1,4 @@
-// Lokal körning: `npm start`. På Vercel används api/index.js i stället.
+// Local run: `npm start`. On Vercel, api/index.js is used instead.
 const { createApp } = require('./app');
 const { readConfig, makeContextFactory } = require('./config');
 
@@ -8,9 +8,9 @@ const app = createApp({ ...config, getCtx });
 if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY);
 
 const port = Number(process.env.PORT) || 3000;
-app.listen(port, () => console.log(`Kör på http://localhost:${port}${config.mock ? ' (TESTLÄGE – inget skickas till LinkedIn)' : ''}${config.databaseUrl ? '' : ' med lokal databas'}`));
+app.listen(port, () => console.log(`Running on http://localhost:${port}${config.mock ? ' (TEST MODE – nothing is sent to LinkedIn)' : ''}${config.databaseUrl ? '' : ' with local database'}`));
 
-// Lokalt körs uppföljningen med ett intervall (på Vercel sköts den av webhook + Vercel Cron).
+// Locally the follow-up runs on an interval (on Vercel it is handled by the webhook + Vercel Cron).
 const intervalMin = Math.max(Number(process.env.POLL_INTERVAL_MINUTES) || 30, 1);
 let running = false;
 const tick = async () => {
@@ -18,9 +18,9 @@ const tick = async () => {
   running = true;
   try {
     const r = await (await getCtx()).outreach.processWaiting();
-    if (r.checked) console.log(`Uppföljning: ${r.checked} kontrollerade, ${r.sent} skickade, ${r.expired} utgångna, ${r.errors} fel`);
+    if (r.checked) console.log(`Follow-up: ${r.checked} checked, ${r.sent} sent, ${r.expired} expired, ${r.errors} errors`);
   } catch (e) {
-    console.error('Uppföljningsjobbet misslyckades:', e);
+    console.error('Follow-up job failed:', e);
   } finally {
     running = false;
   }

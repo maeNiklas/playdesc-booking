@@ -1,4 +1,4 @@
-// Läser inställningar från miljövariabler och skapar databas + LinkupAPI-klient (en gång per process).
+// Reads settings from environment variables and creates the database + LinkupAPI client (once per process).
 const crypto = require('node:crypto');
 const path = require('node:path');
 const { openDb } = require('./db');
@@ -9,18 +9,18 @@ const { createOutgoingService } = require('./outgoing');
 const { createActivitiesService } = require('./activities');
 const { createCompaniesService } = require('./companies');
 
-/** Tolkar APP_USERS, t.ex. "Niklas:hemligt;Lisa:annat". */
+/** Parses APP_USERS, e.g. "Niklas:secret;Lisa:other". */
 function parseUsers(value) {
   return String(value || '').split(';').map((s) => s.trim()).filter(Boolean).map((pair) => {
     const i = pair.indexOf(':');
-    if (i < 1 || i === pair.length - 1) throw new Error(`Ogiltig post i APP_USERS: "${pair.split(':')[0]}" – formatet är namn:lösenord`);
+    if (i < 1 || i === pair.length - 1) throw new Error(`Invalid entry in APP_USERS: "${pair.split(':')[0]}" – the format is name:password`);
     return { name: pair.slice(0, i).trim(), password: pair.slice(i + 1) };
   });
 }
 
 /**
- * Hittar databasens anslutningssträng. Vercels Supabase-integration kan lägga ett prefix på
- * variablerna (t.ex. PLAYDESC_BOOKING_POSTGRES_URL), så alla *_POSTGRES_URL godtas.
+ * Finds the database connection string. Vercel's Supabase integration may prefix the
+ * variables (e.g. PLAYDESC_BOOKING_POSTGRES_URL), so any *_POSTGRES_URL is accepted.
  */
 function findDatabaseUrl(env) {
   if (env.DATABASE_URL) return env.DATABASE_URL;
@@ -32,16 +32,16 @@ function findDatabaseUrl(env) {
 function readConfig(env = process.env) {
   const users = parseUsers(env.APP_USERS);
   const appPassword = env.APP_PASSWORD || '';
-  if (!users.length && !appPassword) throw new Error('APP_USERS (eller APP_PASSWORD) måste vara satt.');
+  if (!users.length && !appPassword) throw new Error('APP_USERS (or APP_PASSWORD) must be set.');
   let sessionSecret = env.SESSION_SECRET;
   if (!sessionSecret) {
-    if (env.VERCEL) throw new Error('SESSION_SECRET måste vara satt.');
+    if (env.VERCEL) throw new Error('SESSION_SECRET must be set.');
     sessionSecret = crypto.randomBytes(32).toString('hex');
-    console.warn('SESSION_SECRET saknas – använder en tillfällig nyckel (alla loggas ut vid omstart).');
+    console.warn('SESSION_SECRET is not set – using a temporary key (everyone is logged out on restart).');
   }
   const mock = env.LINKUP_MOCK === '1' || env.LINKUP_MOCK === 'true';
   const databaseUrl = findDatabaseUrl(env);
-  if (env.VERCEL && !databaseUrl) throw new Error('DATABASE_URL (Supabase) måste vara satt.');
+  if (env.VERCEL && !databaseUrl) throw new Error('DATABASE_URL (Supabase) must be set.');
   const missingLinkup = mock ? [] : ['LINKUP_API_KEY', 'LINKUP_ACCOUNT_ID'].filter((k) => !env[k]);
   return {
     users, appPassword, sessionSecret, mock, databaseUrl,
@@ -52,10 +52,10 @@ function readConfig(env = process.env) {
   };
 }
 
-/** LinkupAPI-nycklar saknas: appen fungerar i övrigt, men allt som rör LinkedIn ger ett tydligt fel. */
+/** LinkupAPI keys missing: the app otherwise works, but anything involving LinkedIn gives a clear error. */
 function createUnconfiguredClient(missing) {
   const fail = async () => {
-    const e = new Error(`LinkupAPI är inte kopplat än – lägg in ${missing.join(' och ')} i Vercel (eller LINKUP_MOCK=1 för testläge).`);
+    const e = new Error(`LinkupAPI is not connected yet – add ${missing.join(' and ')} in Vercel (or set LINKUP_MOCK=1 for test mode).`);
     e.status = 503;
     throw e;
   };
@@ -77,14 +77,14 @@ function makeContextFactory(config) {
         const connections = createConnectionsService({
           db, linkup,
           onNewContacts: async (ids) => {
-            await activities.onNewContacts(ids).catch((err) => console.error('Automatisk bevakning:', err));
+            await activities.onNewContacts(ids).catch((err) => console.error('Auto-watch:', err));
             await outgoing.dispatch(ids);
           },
         });
         const companies = createCompaniesService({ db, linkup, listAccounts: () => connections.linkedinAccounts() });
         return { db, linkup, outreach, connections, outgoing, activities, companies };
       })();
-      promise.catch(() => { promise = undefined; }); // nytt försök vid nästa anrop om anslutningen misslyckades
+      promise.catch(() => { promise = undefined; }); // retry on the next call if the connection failed
     }
     return promise;
   };

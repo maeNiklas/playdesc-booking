@@ -11,7 +11,7 @@ function fakeLinkup(lists) {
     async listAccounts() {
       return { items: [
         { account_id: 'a1', account_name: 'Niklas', platform: 'linkedin', status: 'connected' },
-        { account_id: 'a2', account_name: 'Frånkopplad', platform: 'linkedin', status: 'disconnected' },
+        { account_id: 'a2', account_name: 'Disconnected', platform: 'linkedin', status: 'disconnected' },
         { account_id: 'e1', account_name: 'Mail', platform: 'email', status: 'connected' },
       ] };
     },
@@ -24,7 +24,7 @@ function fakeLinkup(lists) {
 }
 const person = (slug, name = slug) => ({ name, job_title: 'T', profile_url: `https://www.linkedin.com/in/${slug}/` });
 
-test('första hämtningen blir utgångsläge, därefter visas bara nya kontakter', async () => {
+test('the first sync becomes the baseline, after that only new contacts are shown', async () => {
   const db = await openDb();
   const lists = { a1: [person('anna'), person('bo')] };
   const linkup = fakeLinkup(lists);
@@ -44,18 +44,18 @@ test('första hämtningen blir utgångsläge, därefter visas bara nya kontakter
   assert.equal(tl.accounts[0].baseline_count, 2);
   assert.equal(tl.accounts[0].new_count, 2);
 
-  // Inget nytt: inga dubbletter
+  // Nothing new: no duplicates
   r = await svc.syncAll();
   assert.equal(r[0].added, 0);
 });
 
-test('slutar hämta sidor när den når en känd kontakt', async () => {
+test('stops fetching pages when it reaches a known contact', async () => {
   const db = await openDb();
   const old = Array.from({ length: 250 }, (_, i) => person(`p${i}`));
   const lists = { a1: old };
   const linkup = fakeLinkup(lists);
   const svc = createConnectionsService({ db, linkup, log: () => {} });
-  await svc.syncAll(); // utgångsläge: bara första sidan (100)
+  await svc.syncAll(); // baseline: only the first page (100)
   assert.deepEqual(linkup.calls, [['a1', 0]]);
   lists.a1 = [...Array.from({ length: 120 }, (_, i) => person(`ny${i}`)), ...old];
   linkup.calls.length = 0;
@@ -64,7 +64,7 @@ test('slutar hämta sidor när den når en känd kontakt', async () => {
   assert.deepEqual(linkup.calls, [['a1', 0], ['a1', 100]]);
 });
 
-test('webhook registrerar accepterade förfrågningar direkt, utan dubbletter', async () => {
+test('webhook records accepted requests right away, without duplicates', async () => {
   const db = await openDb();
   const svc = createConnectionsService({ db, linkup: fakeLinkup({ a1: [] }), log: () => {} });
   assert.equal(await svc.recordAccepted('a1', 'Niklas', [person('eva', 'Eva Berg')]), 1);
@@ -74,17 +74,17 @@ test('webhook registrerar accepterade förfrågningar direkt, utan dubbletter', 
   assert.equal(tl.items[0].source, 'webhook');
 });
 
-test('fel för ett konto sparas och stoppar inte de andra', async () => {
+test('an error for one account is saved and does not stop the others', async () => {
   const db = await openDb();
   const linkup = fakeLinkup({});
-  linkup.listConnections = async () => { throw new Error('LinkedIn-sessionen har gått ut'); };
+  linkup.listConnections = async () => { throw new Error('The LinkedIn session has expired'); };
   const svc = createConnectionsService({ db, linkup, log: () => {} });
   const r = await svc.syncAll();
-  assert.match(r[0].error, /gått ut/);
-  assert.match((await svc.timeline()).accounts[0].last_error, /gått ut/);
+  assert.match(r[0].error, /session has expired/);
+  assert.match((await svc.timeline()).accounts[0].last_error, /session has expired/);
 });
 
-test('klienten hämtar kontakter för valfritt konto', async () => {
+test('the client fetches connections for any account', async () => {
   const sent = [];
   const fetchImpl = async (url, init) => {
     sent.push({ url, body: JSON.parse(init.body) });
