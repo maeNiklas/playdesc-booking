@@ -1,0 +1,493 @@
+'use strict';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const state = { me: null, templates: [], selectedId: null, contact: null, dirty: false };
+
+const STATUS = {
+  connected: { label: 'Connectade', cls: 'ok', explain: 'Ni är connectade på LinkedIn. Meddelandet skickas direkt.' },
+  pending_sent: { label: 'Inbjudan skickad', cls: 'info', explain: 'En connect-förfrågan väntar redan på svar. Meddelandet köas och skickas automatiskt när personen accepterat.' },
+  pending_received: { label: 'Har bjudit in dig', cls: 'warn', explain: 'Personen har skickat en connect-förfrågan till dig. Acceptera den på LinkedIn – meddelandet köas och skickas automatiskt när ni är connectade.' },
+  not_connected: { label: 'Ej connectade', cls: 'bad', explain: 'Ni är inte connectade. En connect-förfrågan skickas först, och meddelandet skickas automatiskt när personen accepterat.' },
+  unknown: { label: 'Okänd status', cls: 'neutral', explain: 'Statusen har inte kontrollerats. Den kontrolleras automatiskt innan något skickas.' },
+};
+const OUTREACH_STATUS = {
+  sent: ['Skickat', 'ok'],
+  waiting_for_accept: ['Väntar på accept', 'info'],
+  failed: ['Misslyckades', 'bad'],
+  expired: ['Ej accepterad i tid', 'warn'],
+  cancelled: ['Avbrutet', 'neutral'],
+};
+const statusBadge = (s) => { const st = STATUS[s] || STATUS.unknown; return `<span class="badge ${st.cls}">${st.label}</span>`; };
+
+async function api(path, opts = {}) {
+  const res = await fetch('/api' + path, {
+    method: opts.method || (opts.body ? 'POST' : 'GET'),
+    headers: opts.body ? { 'content-type': 'application/json' } : {},
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== '/login') { showLogin(); throw new Error('Du behöver logga in igen.'); }
+  if (!res.ok) throw new Error(data.error || `Fel ${res.status}`);
+  return data;
+}
+
+let toastTimer;
+function toast(msg, isError = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'toast' + (isError ? ' error' : '');
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), isError ? 7000 : 4000);
+}
+
+function fmtDateTime(s) {
+  if (!s) return '';
+  const d = new Date(s.includes('T') ? s : s.replace(' ', 'T') + 'Z');
+  return d.toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+// ---------------- Inloggning ----------------
+function showLogin() { $('#app-view').hidden = true; $('#login-view').hidden = false; }
+async function showApp() {
+  $('#login-view').hidden = true;
+  $('#app-view').hidden = false;
+  $('#user-name').textContent = state.me.name;
+  $('#mock-badge').hidden = !state.me.mock;
+  await loadTemplates();
+  search();
+}
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try {
+    await api('/login', { body: { name: f.get('name'), password: f.get('password') } });
+    state.me = await api('/me');
+    showApp();
+  } catch (err) { $('#login-error').textContent = err.message; }
+});
+$('#logout').addEventListener('click', async () => { await api('/logout', { body: {} }); showLogin(); });
+
+// ---------------- Flikar ----------------
+$$('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  $$('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
+  $$('.tab').forEach((t) => (t.hidden = t.id !== 'tab-' + b.dataset.tab));
+  if (b.dataset.tab === 'log') loadLog();
+  if (b.dataset.tab === 'templates') renderTemplateList();
+  if (b.dataset.tab === 'send') search();
+}));
+
+// ---------------- Sök ----------------
+let searchTimer;
+$('#search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 200); });
+async function search() {
+  const q = $('#search').value.trim();
+  const { contacts, total } = await api('/contacts?q=' + encodeURIComponent(q));
+  $('#search-meta').textContent = total === 0
+    ? 'Inga personer inlagda ännu – importera en ringlista under fliken Importera.'
+    : q ? `${contacts.length} träffar` : `Senast tillagda (av ${total} personer)`;
+  $('#results').innerHTML = contacts.map((c) => `
+    <li data-id="${c.id}" class="${c.id === state.selectedId ? 'selected' : ''}">
+      <div class="who"><div><strong>${esc(c.first_name)} ${esc(c.last_name)}</strong></div>
+      <div class="muted small">${esc([c.title, c.company].filter(Boolean).join(' · ')) || '&nbsp;'}</div></div>
+      ${c.linkedin_url ? statusBadge(c.connection_status) : '<span class="badge neutral">Saknar LinkedIn</span>'}
+    </li>`).join('');
+}
+$('#results').addEventListener('click', (e) => {
+  const li = e.target.closest('li[data-id]');
+  if (li) selectContact(Number(li.dataset.id));
+});
+
+// ---------------- Person + skriv meddelande ----------------
+async function selectContact(id, { autoCheck = true } = {}) {
+  if (state.dirty && state.selectedId !== id && !confirm('Du har ett osparat meddelande. Byta person ändå?')) return;
+  state.selectedId = id;
+  state.dirty = false;
+  $$('#results li').forEach((li) => li.classList.toggle('selected', Number(li.dataset.id) === id));
+  const { contact, history } = await api('/contacts/' + id);
+  state.contact = contact;
+  state.history = history;
+  renderDetail();
+  // Kolla status automatiskt om den är okänd eller äldre än 12 timmar (kostar 1 credit i LinkupAPI).
+  const stale = !contact.status_checked_at || Date.now() - new Date(contact.status_checked_at.replace(' ', 'T') + 'Z') > 12 * 3600e3;
+  if (autoCheck && contact.linkedin_url && stale) checkStatus();
+}
+
+function renderDetail() {
+  const c = state.contact;
+  const st = STATUS[c.connection_status] || STATUS.unknown;
+  const waiting = state.history.find((h) => h.status === 'waiting_for_accept');
+  const needsInvite = ['not_connected', 'unknown'].includes(c.connection_status);
+  const options = state.templates.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
+
+  $('#detail').innerHTML = `
+    <div class="person-head">
+      <div>
+        <h2>${esc(c.first_name)} ${esc(c.last_name)}</h2>
+        <div class="muted">${esc([c.title, c.company].filter(Boolean).join(' · '))}</div>
+        <div class="small">${c.linkedin_url ? `<a href="${esc(c.linkedin_url)}" target="_blank" rel="noopener">${esc(c.linkedin_url.replace('https://www.', ''))}</a>` : '<span class="muted">Ingen LinkedIn-profil kopplad</span>'}
+        ${c.email ? ` · ${esc(c.email)}` : ''}${c.phone ? ` · ${esc(c.phone)}` : ''}</div>
+      </div>
+      <div class="row" style="margin:0">
+        <button id="edit-contact">Redigera</button>
+        <button id="delete-contact" class="danger">Ta bort</button>
+      </div>
+    </div>
+
+    ${c.linkedin_url ? `
+    <div class="status-box">
+      <div class="row between">
+        <span class="big" id="status-label">${statusBadge(c.connection_status)}</span>
+        <button id="check-status" class="link small">Kontrollera igen</button>
+      </div>
+      <div class="small" id="status-explain">${st.explain}</div>
+      ${c.status_checked_at ? `<div class="small muted">Kontrollerad ${fmtDateTime(c.status_checked_at)}</div>` : ''}
+    </div>` : `
+    <div class="status-box">
+      <div class="big">LinkedIn-profil saknas</div>
+      <p class="small">För att kunna skicka något behöver personen kopplas till sin LinkedIn-profil.</p>
+      <div class="row"><button id="find-linkedin" class="primary">Hitta på LinkedIn</button><button id="edit-contact-2">Klistra in URL</button></div>
+      <div id="find-results"></div>
+    </div>`}
+
+    ${waiting ? `<div class="status-box"><strong>Ett meddelande väntar redan</strong> på att personen accepterar (skapat ${fmtDateTime(waiting.created_at)} av ${esc(waiting.created_by)}).
+      <div class="row"><button data-cancel="${waiting.id}" class="danger">Avbryt väntande meddelande</button></div></div>` : ''}
+
+    ${c.linkedin_url && !waiting ? `
+    <form id="compose">
+      <h3>Skicka meddelande</h3>
+      <label>Mall <select name="template_id"><option value="">– Välj mall –</option>${options}</select></label>
+      <div class="grid2">
+        <label>Mötesdatum <input type="date" name="meeting_date"></label>
+        <label>Mötestid <input type="time" name="meeting_time"></label>
+      </div>
+      <label id="invite-wrap" ${needsInvite ? '' : 'hidden'}>Notis till connect-förfrågan (valfri, max ${state.me.inviteNoteMax} tecken)
+        <textarea name="invite_note" rows="3"></textarea>
+        <div class="counter" data-for="invite_note"></div>
+      </label>
+      <label>Meddelande (skickas när ni är connectade)
+        <textarea name="message_text" rows="9" required></textarea>
+        <div class="counter" data-for="message_text"></div>
+      </label>
+      <div class="row">
+        <button type="submit" class="primary" id="send-btn">${sendLabel(c.connection_status)}</button>
+      </div>
+    </form>` : ''}
+
+    ${state.history.length ? `<div class="history"><h3>Historik</h3><ul class="small">${state.history.map((h) => {
+      const [lbl, cls] = OUTREACH_STATUS[h.status] || [h.status, 'neutral'];
+      return `<li><span class="badge ${cls}">${lbl}</span> ${fmtDateTime(h.sent_at || h.created_at)} · ${esc(h.created_by)}${h.error ? ` · <span class="muted">${esc(h.error)}</span>` : ''}</li>`;
+    }).join('')}</ul></div>` : ''}
+  `;
+
+  $('#edit-contact')?.addEventListener('click', () => editContact(c));
+  $('#edit-contact-2')?.addEventListener('click', () => editContact(c));
+  $('#delete-contact').addEventListener('click', deleteContact);
+  $('#check-status')?.addEventListener('click', checkStatus);
+  $('#find-linkedin')?.addEventListener('click', findLinkedin);
+  $$('[data-cancel]').forEach((b) => b.addEventListener('click', () => cancelOutreach(b.dataset.cancel)));
+
+  const form = $('#compose');
+  if (form) {
+    form.template_id.addEventListener('change', () => {
+      if (state.dirty && !confirm('Ersätta texten du redan skrivit med mallen?')) return;
+      applyTemplate();
+    });
+    [form.meeting_date, form.meeting_time].forEach((el) => el.addEventListener('change', () => {
+      if (!state.dirty) applyTemplate();
+      else fillPlaceholdersInPlace();
+    }));
+    [form.message_text, form.invite_note].forEach((el) => el.addEventListener('input', () => { state.dirty = true; updateCounters(); }));
+    form.addEventListener('submit', submitOutreach);
+    if (state.templates.length) { form.template_id.value = state.templates[0].id; applyTemplate(); }
+    updateCounters();
+  }
+}
+
+const sendLabel = (s) => (s === 'connected' ? 'Skicka meddelande'
+  : s === 'pending_sent' || s === 'pending_received' ? 'Köa meddelandet'
+  : 'Skicka connect-förfrågan + köa meddelande');
+
+function templateVars() {
+  const c = state.contact;
+  const f = $('#compose');
+  let datum = '';
+  if (f?.meeting_date.value) {
+    datum = new Date(f.meeting_date.value + 'T12:00').toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long' });
+  }
+  return {
+    förnamn: c.first_name, fornamn: c.first_name, efternamn: c.last_name,
+    namn: `${c.first_name} ${c.last_name}`.trim(), företag: c.company, foretag: c.company, titel: c.title,
+    mötesdatum: datum, motesdatum: datum, mötestid: f?.meeting_time.value || '', motestid: f?.meeting_time.value || '',
+    bokare: state.me.name,
+  };
+}
+function render(text, vars) {
+  return String(text || '').replace(/\{([^{}\s]+)\}/g, (m, k) => { const v = vars[k.toLowerCase()]; return v ? v : m; });
+}
+function applyTemplate() {
+  const f = $('#compose');
+  const t = state.templates.find((x) => String(x.id) === f.template_id.value);
+  const vars = templateVars();
+  f.message_text.value = t ? render(t.body, vars) : '';
+  f.invite_note.value = t ? render(t.invite_note, vars) : '';
+  state.dirty = false;
+  updateCounters();
+}
+function fillPlaceholdersInPlace() {
+  const f = $('#compose');
+  const vars = templateVars();
+  f.message_text.value = render(f.message_text.value, vars);
+  f.invite_note.value = render(f.invite_note.value, vars);
+  updateCounters();
+}
+function updateCounters() {
+  const f = $('#compose');
+  if (!f) return;
+  const note = $('[data-for=invite_note]');
+  const n = f.invite_note.value.length;
+  note.textContent = `${n} / ${state.me.inviteNoteMax}`;
+  note.classList.toggle('over', n > state.me.inviteNoteMax);
+  $('[data-for=message_text]').textContent = `${f.message_text.value.length} tecken`;
+}
+
+async function checkStatus() {
+  const label = $('#status-label');
+  if (label) label.innerHTML = '<span class="badge neutral">Kontrollerar…</span>';
+  try {
+    await api(`/contacts/${state.contact.id}/check`, { body: {} });
+    const keepDirty = state.dirty;
+    const f = $('#compose');
+    const saved = f ? { t: f.template_id.value, d: f.meeting_date.value, tm: f.meeting_time.value, m: f.message_text.value, n: f.invite_note.value } : null;
+    const { contact, history } = await api('/contacts/' + state.contact.id);
+    state.contact = contact; state.history = history;
+    renderDetail();
+    const nf = $('#compose');
+    if (nf && saved) {
+      nf.template_id.value = saved.t; nf.meeting_date.value = saved.d; nf.meeting_time.value = saved.tm;
+      nf.message_text.value = saved.m; nf.invite_note.value = saved.n; state.dirty = keepDirty; updateCounters();
+    }
+    search();
+  } catch (err) {
+    if (label) label.innerHTML = statusBadge(state.contact.connection_status);
+    toast(err.message, true);
+  }
+}
+
+async function submitOutreach(e) {
+  e.preventDefault();
+  const f = e.target;
+  const c = state.contact;
+  const msg = f.message_text.value.trim();
+  const note = f.invite_note.value.trim();
+  if (!msg) return toast('Meddelandet är tomt.', true);
+  const leftovers = [...new Set((msg + ' ' + note).match(/\{[^{}\s]+\}/g) || [])];
+  if (leftovers.length && !confirm(`Texten innehåller ej ifyllda platshållare: ${leftovers.join(', ')}\n\nSkicka ändå?`)) return;
+  const what = c.connection_status === 'connected'
+    ? `Skicka meddelandet till ${c.first_name} ${c.last_name} nu?`
+    : c.connection_status.startsWith('pending')
+      ? `Köa meddelandet till ${c.first_name} ${c.last_name}? Det skickas när ni är connectade.`
+      : `Skicka en connect-förfrågan till ${c.first_name} ${c.last_name}? Meddelandet skickas automatiskt när hen accepterat.`;
+  if (!confirm(what)) return;
+
+  const btn = $('#send-btn');
+  btn.disabled = true; btn.textContent = 'Skickar…';
+  const meetingAt = f.meeting_date.value ? `${f.meeting_date.value}${f.meeting_time.value ? 'T' + f.meeting_time.value : ''}` : null;
+  try {
+    const r = await api('/outreach', { body: {
+      contact_id: c.id, template_id: f.template_id.value || null, message_text: msg, invite_note: note, meeting_at: meetingAt,
+    } });
+    toast({
+      message_sent: 'Meddelandet är skickat ✔',
+      invite_sent: 'Connect-förfrågan skickad. Meddelandet skickas när personen accepterat.',
+      queued: 'Meddelandet är köat och skickas när ni är connectade.',
+    }[r.action] || 'Klart');
+    state.dirty = false;
+    await selectContact(c.id, { autoCheck: false });
+    search();
+  } catch (err) {
+    toast(err.message, true);
+    btn.disabled = false; btn.textContent = sendLabel(c.connection_status);
+    // Statusen kan ha ändrats – hämta den på nytt.
+    const { contact, history } = await api('/contacts/' + c.id).catch(() => ({}));
+    if (contact) { state.contact = contact; state.history = history; }
+  }
+}
+
+async function cancelOutreach(id) {
+  if (!confirm('Avbryta det väntande meddelandet? Connect-förfrågan ligger kvar på LinkedIn.')) return;
+  try { await api(`/outreach/${id}/cancel`, { body: {} }); toast('Avbrutet'); } catch (err) { toast(err.message, true); }
+  if (state.contact) selectContact(state.contact.id, { autoCheck: false });
+  if (!$('#tab-log').hidden) loadLog();
+}
+
+async function findLinkedin() {
+  const box = $('#find-results');
+  box.innerHTML = '<p class="muted small">Söker på LinkedIn…</p>';
+  try {
+    const { profiles } = await api(`/contacts/${state.contact.id}/find-linkedin`, { body: {} });
+    if (!profiles.length) { box.innerHTML = '<p class="small">Inga träffar. Klistra in URL:en manuellt i stället.</p>'; return; }
+    box.innerHTML = `<p class="small">Välj rätt person:</p><ul class="results">${profiles.map((p, i) => `
+      <li data-i="${i}"><div class="who"><div><strong>${esc(p.name)}</strong></div><div class="muted small">${esc(p.job_title)}${p.location ? ' · ' + esc(p.location) : ''}</div></div>
+      <a href="${esc(p.profile_url)}" target="_blank" rel="noopener" class="small" onclick="event.stopPropagation()">Visa</a></li>`).join('')}</ul>`;
+    $$('li[data-i]', box).forEach((li) => li.addEventListener('click', async () => {
+      const p = profiles[Number(li.dataset.i)];
+      try {
+        await api('/contacts/' + state.contact.id, { method: 'PUT', body: { linkedin_url: p.profile_url } });
+        toast('LinkedIn-profil kopplad');
+        selectContact(state.contact.id);
+        search();
+      } catch (err) { toast(err.message, true); }
+    }));
+  } catch (err) { box.innerHTML = ''; toast(err.message, true); }
+}
+
+// ---------------- Lägg till / redigera person ----------------
+function contactDialog(c, title) {
+  return new Promise((resolve) => {
+    const d = $('#dialog');
+    const f = $('#dialog-form');
+    const fld = (name, label, type = 'text') => `<label>${label}<input name="${name}" type="${type}" value="${esc(c[name] || '')}"></label>`;
+    f.innerHTML = `<h2>${title}</h2>
+      <div class="grid2">${fld('first_name', 'Förnamn')}${fld('last_name', 'Efternamn')}${fld('company', 'Företag')}${fld('title', 'Titel')}</div>
+      ${fld('linkedin_url', 'LinkedIn-URL', 'url')}
+      <div class="grid2">${fld('email', 'E-post', 'email')}${fld('phone', 'Telefon')}</div>
+      <div class="row"><button value="ok" class="primary">Spara</button><button value="cancel" formnovalidate>Avbryt</button></div>`;
+    d.onclose = () => resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData(f)) : null);
+    d.showModal();
+  });
+}
+async function editContact(c) {
+  const data = await contactDialog(c, 'Redigera person');
+  if (!data) return;
+  try {
+    await api('/contacts/' + c.id, { method: 'PUT', body: data });
+    toast('Sparat');
+    state.dirty = false;
+    selectContact(c.id);
+    search();
+  } catch (err) { toast(err.message, true); }
+}
+$('#add-contact').addEventListener('click', async () => {
+  const data = await contactDialog({}, 'Lägg till person');
+  if (!data) return;
+  try {
+    const { contact } = await api('/contacts', { body: data });
+    toast('Personen är tillagd');
+    await search();
+    selectContact(contact.id);
+  } catch (err) { toast(err.message, true); }
+});
+async function deleteContact() {
+  const c = state.contact;
+  if (!confirm(`Ta bort ${c.first_name} ${c.last_name} och all historik?`)) return;
+  await api('/contacts/' + c.id, { method: 'DELETE' });
+  state.contact = null; state.selectedId = null; state.dirty = false;
+  $('#detail').innerHTML = '<p class="muted empty">Sök och välj en person till vänster.</p>';
+  search();
+}
+
+// ---------------- Import ----------------
+$('#import-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const buf = await file.arrayBuffer();
+  // Excel på Windows sparar ofta CSV som Windows-1252 i stället för UTF-8.
+  let text = new TextDecoder('utf-8').decode(buf);
+  if (text.includes('�')) text = new TextDecoder('windows-1252').decode(buf);
+  $('#import-text').value = text;
+});
+$('#import-btn').addEventListener('click', async () => {
+  const csv = $('#import-text').value;
+  if (!csv.trim()) return toast('Välj en fil eller klistra in data först.', true);
+  const btn = $('#import-btn');
+  btn.disabled = true;
+  try {
+    const r = await api('/contacts/import', { body: { csv } });
+    let html = `<strong>${r.created} nya</strong>, ${r.updated} uppdaterade.`;
+    if (r.withoutUrl) html += ` ${r.withoutUrl} saknar LinkedIn-URL.`;
+    if (r.unknownHeaders.length) html += `<br><span class="small muted">Ignorerade kolumner: ${esc(r.unknownHeaders.join(', '))}</span>`;
+    if (r.skipped.length) html += `<br><span class="small">${r.skipped.map((s) => `Rad ${s.row}: ${esc(s.reason)}`).join('<br>')}</span>`;
+    $('#import-result').innerHTML = html;
+    $('#import-text').value = '';
+    $('#import-file').value = '';
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+});
+
+// ---------------- Mallar ----------------
+async function loadTemplates() { state.templates = (await api('/templates')).templates; }
+function renderTemplateList() {
+  $('#template-list').innerHTML = state.templates.map((t) => `
+    <div class="template">
+      <div class="row between"><strong>${esc(t.name)}</strong>
+        <span><button data-edit="${t.id}">Redigera</button> <button data-del="${t.id}" class="danger">Ta bort</button></span></div>
+      <pre>${esc(t.body)}</pre>
+      ${t.invite_note ? `<div class="small" style="margin-top:.4rem"><strong>Notis till connect-förfrågan:</strong> ${esc(t.invite_note)}</div>` : ''}
+    </div>`).join('') || '<p class="muted">Inga mallar ännu.</p>';
+  $$('[data-edit]').forEach((b) => b.addEventListener('click', () => editTemplate(state.templates.find((t) => t.id == b.dataset.edit))));
+  $$('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Ta bort mallen?')) return;
+    await api('/templates/' + b.dataset.del, { method: 'DELETE' });
+    await loadTemplates(); renderTemplateList();
+  }));
+}
+function editTemplate(t) {
+  const d = $('#dialog');
+  const f = $('#dialog-form');
+  t = t || { name: '', body: '', invite_note: '' };
+  f.innerHTML = `<h2>${t.id ? 'Redigera mall' : 'Ny mall'}</h2>
+    <label>Namn <input name="name" required value="${esc(t.name)}"></label>
+    <label>Meddelande <textarea name="body" rows="9" required>${esc(t.body)}</textarea></label>
+    <label>Notis till connect-förfrågan (valfri, max ${state.me.inviteNoteMax} tecken efter att platshållarna fyllts i)
+      <textarea name="invite_note" rows="3">${esc(t.invite_note)}</textarea></label>
+    <p class="small muted">Platshållare: {förnamn} {efternamn} {namn} {företag} {titel} {mötesdatum} {mötestid} {bokare}</p>
+    <div class="row"><button value="ok" class="primary">Spara</button><button value="cancel" formnovalidate>Avbryt</button></div>`;
+  d.onclose = async () => {
+    if (d.returnValue !== 'ok') return;
+    const body = Object.fromEntries(new FormData(f));
+    try {
+      await api('/templates' + (t.id ? '/' + t.id : ''), { method: t.id ? 'PUT' : 'POST', body });
+      await loadTemplates(); renderTemplateList(); toast('Mallen sparad');
+    } catch (err) { toast(err.message, true); }
+  };
+  d.showModal();
+}
+$('#new-template').addEventListener('click', () => editTemplate(null));
+
+// ---------------- Logg ----------------
+async function loadLog() {
+  const { outreach } = await api('/outreach');
+  $('#log-table tbody').innerHTML = outreach.map((o) => {
+    const [lbl, cls] = OUTREACH_STATUS[o.status] || [o.status, 'neutral'];
+    return `<tr>
+      <td>${fmtDateTime(o.created_at)}</td>
+      <td><strong>${esc(o.first_name)} ${esc(o.last_name)}</strong><div class="muted small">${esc(o.company)}</div></td>
+      <td><span class="badge ${cls}">${lbl}</span>${o.sent_at ? `<div class="small muted">${fmtDateTime(o.sent_at)}</div>` : ''}${o.error ? `<div class="small muted">${esc(o.error)}</div>` : ''}</td>
+      <td>${esc(o.created_by)}</td>
+      <td class="msg">${esc(o.message_text.length > 160 ? o.message_text.slice(0, 160) + '…' : o.message_text)}</td>
+      <td>${o.status === 'waiting_for_accept' ? `<button data-cancel="${o.id}" class="danger small">Avbryt</button>` : ''}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="6" class="muted">Inga utskick ännu.</td></tr>';
+  $$('#log-table [data-cancel]').forEach((b) => b.addEventListener('click', () => cancelOutreach(b.dataset.cancel)));
+}
+$('#process-now').addEventListener('click', async () => {
+  const btn = $('#process-now');
+  btn.disabled = true;
+  try {
+    const r = await api('/outreach/process', { body: {} });
+    toast(`${r.checked} kontrollerade, ${r.sent} meddelanden skickade${r.errors ? `, ${r.errors} fel` : ''}`);
+    loadLog();
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+});
+
+window.addEventListener('beforeunload', (e) => { if (state.dirty) e.preventDefault(); });
+
+// ---------------- Start ----------------
+(async () => {
+  try { state.me = await api('/me'); showApp(); } catch { showLogin(); }
+})();

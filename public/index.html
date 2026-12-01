@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mötesuppföljning LinkedIn</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Inloggning -->
+  <section id="login-view" class="login" hidden>
+    <form id="login-form" class="card login-card">
+      <h1>Mötesuppföljning</h1>
+      <p class="muted">Skicka LinkedIn-meddelanden till personer du bokat möten med.</p>
+      <label>Ditt namn <input name="name" autocomplete="name" required></label>
+      <label>Lösenord <input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary">Logga in</button>
+      <p class="error" id="login-error"></p>
+    </form>
+  </section>
+
+  <!-- Appen -->
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <strong>Mötesuppföljning</strong>
+      <nav class="tabs" role="tablist">
+        <button data-tab="send" class="active">Skicka</button>
+        <button data-tab="import">Importera</button>
+        <button data-tab="templates">Mallar</button>
+        <button data-tab="log">Logg</button>
+      </nav>
+      <span class="spacer"></span>
+      <span id="mock-badge" class="badge warn" hidden title="Inget skickas till LinkedIn">Testläge</span>
+      <span id="user-name" class="muted"></span>
+      <button id="logout" class="link">Logga ut</button>
+    </header>
+
+    <main>
+      <!-- Skicka -->
+      <section id="tab-send" class="tab">
+        <div class="send-layout">
+          <div class="card search-card">
+            <input id="search" type="search" placeholder="Sök på namn eller företag…" autocomplete="off">
+            <p id="search-meta" class="muted small"></p>
+            <ul id="results" class="results"></ul>
+            <button id="add-contact" class="link small">+ Lägg till person manuellt</button>
+          </div>
+
+          <div id="detail" class="card detail">
+            <p class="muted empty">Sök och välj en person till vänster.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Importera -->
+      <section id="tab-import" class="tab" hidden>
+        <div class="card">
+          <h2>Importera ringlista</h2>
+          <p>Ladda upp en CSV-fil (från Excel: <em>Spara som → CSV</em>) eller klistra in direkt. Första raden ska vara rubriker. Kolumner som känns igen:</p>
+          <p class="small"><code>Förnamn</code> <code>Efternamn</code> (eller <code>Namn</code>), <code>Företag</code>, <code>Titel</code>, <code>LinkedIn</code>, <code>E-post</code>, <code>Telefon</code></p>
+          <p class="small muted">Personer som redan finns (samma LinkedIn-URL) uppdateras i stället för att dubbleras. Personer utan LinkedIn-URL kan du leta upp senare med knappen <em>Hitta på LinkedIn</em>.</p>
+          <input type="file" id="import-file" accept=".csv,.txt,text/csv">
+          <textarea id="import-text" rows="10" placeholder="Förnamn;Efternamn;Företag;LinkedIn&#10;Anna;Svensson;Exempel AB;https://www.linkedin.com/in/annasvensson"></textarea>
+          <div class="row">
+            <button id="import-btn" class="primary">Importera</button>
+            <span id="import-result"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Mallar -->
+      <section id="tab-templates" class="tab" hidden>
+        <div class="card">
+          <div class="row between">
+            <h2>Mallmeddelanden</h2>
+            <button id="new-template" class="primary">+ Ny mall</button>
+          </div>
+          <p class="small muted">Platshållare som fylls i automatiskt: <code>{förnamn}</code> <code>{efternamn}</code> <code>{namn}</code> <code>{företag}</code> <code>{titel}</code> <code>{mötesdatum}</code> <code>{mötestid}</code> <code>{bokare}</code></p>
+          <div id="template-list"></div>
+        </div>
+      </section>
+
+      <!-- Logg -->
+      <section id="tab-log" class="tab" hidden>
+        <div class="card">
+          <div class="row between">
+            <h2>Utskick</h2>
+            <button id="process-now">Kolla väntande nu</button>
+          </div>
+          <p class="small muted">Meddelanden som väntar på att personen accepterar connect-förfrågan skickas automatiskt när hen accepterat. Det kontrolleras regelbundet i bakgrunden.</p>
+          <div class="table-wrap"><table id="log-table"><thead><tr><th>Skapad</th><th>Person</th><th>Status</th><th>Av</th><th>Meddelande</th><th></th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="dialog"><form method="dialog" id="dialog-form"></form></dialog>
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
