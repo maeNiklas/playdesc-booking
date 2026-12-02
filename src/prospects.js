@@ -9,6 +9,8 @@ const CONTEXT_MAX = 150000; // characters of context sent to the AI
 const DOC_MAX = 200000;
 const INVITE_NOTE_MAX = 300;
 const MESSAGE_MAX = 1900;
+const ACTIVITY_WINDOW_DAYS = 45; // only recent activities are scored and shown
+const ACTIVITY_BATCH = 12; // activities per AI request
 
 const personKey = (m) => String(m.profile_url || m.name || '').trim().toLowerCase();
 
@@ -226,6 +228,139 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
     return { companies, totals, pending: (await unscoredIds()).length, contextDocs: (await db.get('SELECT COUNT(*)::int AS n FROM context_docs WHERE enabled')).n };
   }
 
+
+  // ---------- Activity signals: watched contacts doing something that relates to the Context ----------
+  const RECENT = `COALESCE(a.occurred_at, a.detected_at) > now() - interval '${ACTIVITY_WINDOW_DAYS} days'`;
+
+  function describeActivity(a) {
+    const r = (a.reaction_type || '').toLowerCase();
+    switch (a.type) {
+      case 'post': return 'wrote a post';
+      case 'reshare': return `reshared ${a.post_author_name ? `${a.post_author_name}'s` : 'a'} post`;
+      case 'comment': return `commented on ${a.post_author_name ? `${a.post_author_name}'s` : 'a'} post`;
+      case 'reaction': return `reacted${r ? ` (${r})` : ''} to ${a.header === 'comment' ? 'a comment on ' : ''}${a.post_author_name ? `${a.post_author_name}'s` : 'a'} post`;
+      default: return a.header || 'was active';
+    }
+  }
+  const short = (t, n) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n)}…` : x; };
+
+  function activityBlock(a, n = 1500) {
+    return [
+      `${a.actor_name || a.w_name || 'The person'}${a.actor_headline || a.w_headline ? ` (${a.actor_headline || a.w_headline})` : ''} ${describeActivity(a)}`
+        + `${a.occurred_at ? ` on ${new Date(a.occurred_at).toISOString().slice(0, 10)}` : ''}.`,
+      a.text ? `Their words: "${short(a.text, n)}"` : null,
+      a.post_text ? `The post${a.post_author_name ? ` by ${a.post_author_name}` : ''}: "${short(a.post_text, n)}"` : null,
+    ].filter(Boolean).join('\n');
+  }
+
+  /** Recent activities by watched contacts that the AI hasn't judged yet. */
+  async function pendingActivities(limit = ACTIVITY_BATCH) {
+    return db.all(`SELECT a.*, w.name AS w_name, w.headline AS w_headline FROM linkedin_activities a
+      JOIN watched_contacts w ON w.profile_url = a.actor_profile_url
+      LEFT JOIN activity_scores s ON s.activity_id = a.id
+      WHERE s.activity_id IS NULL AND ${RECENT} AND (COALESCE(a.text, '') <> '' OR COALESCE(a.post_text, '') <> '')
+      ORDER BY COALESCE(a.occurred_at, a.detected_at) DESC LIMIT $1`, [limit]);
+  }
+  async function pendingActivityCount() {
+    return (await db.get(`SELECT COUNT(*)::int AS n FROM linkedin_activities a
+      JOIN watched_contacts w ON w.profile_url = a.actor_profile_url
+      LEFT JOIN activity_scores s ON s.activity_id = a.id
+      WHERE s.activity_id IS NULL AND ${RECENT} AND (COALESCE(a.text, '') <> '' OR COALESCE(a.post_text, '') <> '')`)).n;
+  }
+
+  const ACTIVITY_SCORE_SCHEMA = SCORE_SCHEMA;
+
+  /** Scores one batch of activities. */
+  async function scoreActivities({ batch = ACTIVITY_BATCH } = {}) {
+    const acts = await pendingActivities(batch);
+    if (!acts.length) return { scored: 0, remaining: 0 };
+    const context = await contextText();
+    const cfg = await ai.config();
+    const system = [
+      'You help a B2B company spot timely reasons to contact people on LinkedIn.',
+      'You get (1) context documents describing what the company does, what it sells and to whom, and (2) recent LinkedIn activities (posts, reshares, comments, reactions) by people the company follows.',
+      'Score each activity from 0 to 100 for how strongly it relates to what the company offers and makes a natural, timely reason to reach out to that person now: e.g. they describe a problem the company solves, discuss the topic, ask for recommendations, announce a change (new role, expansion, hiring, funding) that creates the need, or engage with content about it.',
+      'Be strict and calibrated: most activities are unrelated small talk and should score below 30. Liking a loosely related post is weak (at most ~50). Reserve 80+ for activities that clearly signal a need or strong interest in exactly what the company offers.',
+      'For each activity give a one-sentence reason (what in the activity relates to the offer) and a short suggested angle for a message that refers to the activity. Base everything only on the information given; do not invent facts.',
+      languageInstruction(cfg.language),
+      '',
+      '<context>',
+      context || '(No context documents have been added yet. Without them, score every activity below 40.)',
+      '</context>',
+    ].join('\n');
+    const prompt = [
+      'Activities:',
+      ...acts.map((a, i) => `\n[${i + 1}]\n${activityBlock(a, 1200)}`),
+      '',
+      'Return one entry per activity, using the number in brackets as id.',
+    ].join('\n');
+    const r = await ai.generateJSON({
+      system, prompt, schema: ACTIVITY_SCORE_SCHEMA, name: 'activity_scores',
+      mockResult: () => ({ people: acts.map((a, i) => {
+        const strong = a.type === 'post' || a.type === 'comment';
+        return { id: i + 1, score: strong ? 78 : 35, reason: strong ? `${describeActivity(a)[0].toUpperCase()}${describeActivity(a).slice(1)} about a topic close to what you offer.` : 'Only a light interaction with a loosely related post.', angle: 'Refer to what they wrote and ask how they handle it today.' };
+      }) }),
+    });
+    const ctxHash = hashOf(context);
+    const byIndex = new Map((r.data.people || []).map((x) => [x.id, x]));
+    let scored = 0;
+    for (const [i, a] of acts.entries()) {
+      const x = byIndex.get(i + 1);
+      // An activity the AI skipped is stored as 0 so it isn't sent again and again.
+      const score = x ? Math.max(0, Math.min(100, Math.round(Number(x.score) || 0))) : 0;
+      await db.run(`INSERT INTO activity_scores (activity_id, score, reason, angle, provider, model, context_hash)
+        VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (activity_id) DO NOTHING`,
+      [a.id, score, String(x?.reason || '').slice(0, 1000), String(x?.angle || '').slice(0, 1000), r.provider, r.model, ctxHash]);
+      scored++;
+    }
+    return { scored, remaining: await pendingActivityCount(), provider: r.provider };
+  }
+
+  async function personAccounts(profileUrl) {
+    if (!profileUrl) return [];
+    const rows = await db.all('SELECT DISTINCT account_id, account_name FROM linkedin_connections WHERE profile_url = $1', [profileUrl]);
+    return rows.map((r) => ({ id: r.account_id, name: r.account_name || r.account_id }));
+  }
+
+  /** Watched contacts with relevant recent activity, grouped per person, best first. */
+  async function activityList({ minScore = 0 } = {}) {
+    const rows = await db.all(`SELECT a.id, a.type, a.text, a.post_url, a.post_author_name, a.post_text, a.reaction_type, a.header,
+        a.occurred_at, a.occurred_approx, a.detected_at, a.actor_profile_url, a.actor_name, a.actor_headline, a.actor_picture,
+        w.name AS w_name, w.headline AS w_headline, w.picture AS w_picture, s.score, s.reason, s.angle, s.created_at AS scored_at
+      FROM activity_scores s JOIN linkedin_activities a ON a.id = s.activity_id
+      JOIN watched_contacts w ON w.profile_url = a.actor_profile_url
+      WHERE NOT s.dismissed AND s.score >= $1 AND ${RECENT}
+      ORDER BY s.score DESC, COALESCE(a.occurred_at, a.detected_at) DESC LIMIT 300`, [Math.max(Number(minScore) || 0, 1)]);
+    const people = new Map();
+    for (const a of rows) {
+      const key = a.actor_profile_url;
+      if (!people.has(key)) {
+        people.set(key, { key, name: a.w_name || a.actor_name, headline: a.w_headline || a.actor_headline, picture: a.w_picture || a.actor_picture,
+          profile_url: key, score: a.score, activities: [] });
+      }
+      const p = people.get(key);
+      if (p.activities.length < 3) {
+        p.activities.push({ id: a.id, type: a.type, what: describeActivity(a), text: a.text, post_url: a.post_url, post_author_name: a.post_author_name,
+          post_text: a.post_text, at: a.occurred_at || a.detected_at, approx: a.occurred_approx || !a.occurred_at, score: a.score, reason: a.reason, angle: a.angle });
+      }
+    }
+    const list = [];
+    for (const p of people.values()) {
+      p.accounts = await personAccounts(p.key);
+      const msgs = await db.all('SELECT * FROM prospect_messages WHERE lookup_id IS NULL AND person_key = $1 ORDER BY id DESC', [p.key]);
+      p.draft = msgs.find((x) => x.status === 'draft') || null;
+      p.sent = msgs.find((x) => x.status === 'sent') || null;
+      list.push(p);
+    }
+    list.sort((a, b) => b.score - a.score);
+    const { n: watched } = await db.get('SELECT COUNT(*)::int AS n FROM watched_contacts');
+    return { people: list, watched, pending: await pendingActivityCount() };
+  }
+
+  async function dismissActivity(activityId) {
+    await db.run('UPDATE activity_scores SET dismissed = true WHERE activity_id = $1', [activityId]);
+  }
+
   // ---------- Generate & send ----------
   async function resolveMode(person, sender) {
     if (person.accounts.some((a) => a.id === sender.id)) return 'message';
@@ -282,6 +417,55 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
     return row;
   }
 
+  /** Writes a message (or connection-request note) to a watched contact, referring to their activity. */
+  async function generateForActivity({ activityId, senderAccountId, user }) {
+    const a = await db.get(`SELECT a.*, w.name AS w_name, w.headline AS w_headline FROM linkedin_activities a
+      JOIN watched_contacts w ON w.profile_url = a.actor_profile_url WHERE a.id = $1`, [activityId]);
+    if (!a) throw httpError(404, 'The activity does not exist (or the person is no longer watched).');
+    const person = { key: a.actor_profile_url, name: a.w_name || a.actor_name, headline: a.w_headline || a.actor_headline, profile_url: a.actor_profile_url,
+      accounts: await personAccounts(a.actor_profile_url) };
+    const accounts = await listAccounts();
+    const sender = accounts.find((x) => x.id === senderAccountId) || accounts.find((x) => person.accounts.some((y) => y.id === x.id)) || accounts[0];
+    if (!sender) throw httpError(400, 'No connected LinkedIn account to send from.');
+    const mode = await resolveMode(person, sender);
+    const score = await db.get('SELECT * FROM activity_scores WHERE activity_id = $1', [activityId]);
+    const cfg = await ai.config();
+    const context = await contextText();
+    const system = [
+      'You write LinkedIn outreach on behalf of a person at a B2B company. Use the context documents for what the company does, who it helps and its tone of voice.',
+      mode === 'message'
+        ? 'Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Open by referring naturally and specifically to their recent LinkedIn activity (what they wrote, shared, commented on or reacted to), connect it to how the sender\'s company can help, and end with one low-friction question. No subject line.'
+        : 'Write the note for a LinkedIn connection request. At most 280 characters. Give a genuine, specific reason to connect based on their recent LinkedIn activity. No sales pitch, no links.',
+      'Sound like a real person: plain words, no hype, no buzzwords, no flattery, no emojis, no placeholders like [Name]. Use the recipient\'s first name. Do not say you have been "following" or "watching" them. Do not invent facts that are not in the inputs. Do not sign with a name.',
+      languageInstruction(cfg.language),
+      '',
+      '<context>',
+      context || '(No context documents added yet.)',
+      '</context>',
+    ].join('\n');
+    const prompt = [
+      `Sender: ${sender.name}`,
+      `Recipient: ${person.name}${person.headline ? ` – ${person.headline}` : ''}`,
+      score?.reason ? `Why this is relevant: ${score.reason}\nSuggested angle: ${score.angle}` : null,
+      '',
+      'Recent LinkedIn activity:',
+      activityBlock(a),
+    ].filter((x) => x != null).join('\n');
+    const first = String(person.name || '').split(' ')[0];
+    const r = await ai.generateJSON({
+      system, prompt, schema: TEXT_SCHEMA, name: 'linkedin_text',
+      mockResult: () => ({ text: mode === 'message'
+        ? `Hi ${first}, I read your recent post – really interesting point. It's close to what we work on every day. How are you handling it today?`
+        : `Hi ${first}, I read your recent post and found it interesting – it's close to what we work on. Would be great to connect.` }),
+    });
+    let text = String(r.data.text || '').trim();
+    text = mode === 'invite' ? fitInviteNote(text) : text.slice(0, MESSAGE_MAX);
+    await db.run("UPDATE prospect_messages SET status = 'discarded' WHERE lookup_id IS NULL AND person_key = $1 AND status = 'draft'", [person.key]);
+    return db.get(`INSERT INTO prospect_messages (lookup_id, activity_id, person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status, provider, model, created_by)
+      VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11) RETURNING *`,
+    [activityId, person.key, person.name, person.profile_url, sender.id, sender.name, mode, text, r.provider, r.model, user || '']);
+  }
+
   async function send(messageId, { text, user }) {
     const m = await db.get('SELECT * FROM prospect_messages WHERE id = $1', [messageId]);
     if (!m) throw httpError(404, 'The draft does not exist.');
@@ -309,7 +493,8 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
     await db.run("UPDATE prospect_messages SET status = 'discarded' WHERE id = $1 AND status = 'draft'", [messageId]);
   }
 
-  return { listDocs, saveDoc, setDocEnabled, deleteDoc, contextText, scoreCompany, scorePending, list, generate, send, discard };
+  return { listDocs, saveDoc, setDocEnabled, deleteDoc, contextText, scoreCompany, scorePending, list, generate, send, discard,
+    scoreActivities, activityList, dismissActivity, generateForActivity, pendingActivityCount };
 }
 
 module.exports = { createProspectsService, fitInviteNote, personKey, INVITE_NOTE_MAX };

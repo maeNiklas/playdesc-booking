@@ -234,6 +234,22 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS prospect_messages_lookup ON prospect_messages (lookup_id, person_key);
 
+  -- Version 2: AI relevance of watched contacts' activities (posts, comments, reactions) to the Context
+  CREATE TABLE IF NOT EXISTS activity_scores (
+    activity_id INTEGER PRIMARY KEY REFERENCES linkedin_activities(id) ON DELETE CASCADE,
+    score INTEGER NOT NULL,
+    reason TEXT,
+    angle TEXT,
+    provider TEXT,
+    model TEXT,
+    context_hash TEXT,
+    dismissed BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  ALTER TABLE prospect_messages ALTER COLUMN lookup_id DROP NOT NULL;
+  ALTER TABLE prospect_messages ADD COLUMN IF NOT EXISTS activity_id INTEGER REFERENCES linkedin_activities(id) ON DELETE SET NULL;
+  CREATE INDEX IF NOT EXISTS prospect_messages_person ON prospect_messages (person_key) WHERE lookup_id IS NULL;
+
   -- Version 2: outgoing webhooks for new contacts
   CREATE TABLE IF NOT EXISTS outgoing_webhooks (
     id SERIAL PRIMARY KEY,

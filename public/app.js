@@ -614,10 +614,11 @@ $('#cx-upload').addEventListener('change', async (e) => {
 
 // ---------------- Version 2: Prospects ----------------
 const pr = { data: null, scoring: false, open: {} };
+const prPending = (d) => (d.pending || 0) + (d.activity?.pending || 0);
 const scoreClass = (s) => (s == null ? 's-none' : s >= 75 ? 's-high' : s >= 50 ? 's-mid' : 's-low');
 async function openProspects() {
   await loadProspects();
-  if (pr.data && pr.data.pending && pr.data.aiReady !== false) scoreProspects({ auto: true });
+  if (pr.data && prPending(pr.data) && pr.data.aiReady !== false) scoreProspects({ auto: true });
 }
 async function loadProspects() {
   try {
@@ -635,26 +636,36 @@ function renderProspects() {
     const people = c.people.filter((p) => `${p.name} ${p.headline}`.toLowerCase().includes(q));
     return people.length ? { ...c, people } : null;
   }).filter(Boolean);
+  const act = d.activity || { people: [], watched: 0, pending: 0 };
+  const actPeople = act.people.filter((p) => !q || `${p.name} ${p.headline} ${p.activities.map((a) => `${a.text || ''} ${a.post_text || ''}`).join(' ')}`.toLowerCase().includes(q));
   const people = companies.reduce((n, c) => n + c.people.length, 0);
-  $('#pr-sub').textContent = `${people} ${people === 1 ? 'person' : 'people'} at ${companies.length} ${companies.length === 1 ? 'company' : 'companies'}${d.pending ? ` · ${d.pending} ${d.pending === 1 ? 'company' : 'companies'} not scored yet` : ''}`;
+  const waiting = [d.pending ? `${d.pending} ${d.pending === 1 ? 'company' : 'companies'}` : '', act.pending ? `${act.pending} ${act.pending === 1 ? 'activity' : 'activities'}` : ''].filter(Boolean).join(' and ');
+  $('#pr-sub').textContent = `${actPeople.length} watched ${actPeople.length === 1 ? 'contact' : 'contacts'} with relevant activity · ${people} ${people === 1 ? 'person' : 'people'} at ${companies.length} ${companies.length === 1 ? 'company' : 'companies'}${waiting ? ` · ${waiting} not scored yet` : ''}`;
   const notes = [];
   if (!d.contextDocs) notes.push('<div><span class="chip warn">No context</span> Add documents under <a href="#" data-goto="context">Context</a> so the AI knows what you do – scores and messages get much better.</div>');
   if (pr.progress) notes.push(`<div>${esc(pr.progress)}</div>`);
   if (pr.aiError) notes.push(`<div><span class="chip bad">AI scoring failed</span> ${esc(pr.aiError)} <a href="#" data-goto="settings">Open Settings</a></div>`);
   $('#pr-notice').innerHTML = notes.join('');
   $$('#pr-notice [data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); switchV2Tab(a.dataset.goto); }));
-  $('#pr-score').textContent = d.pending ? `Score ${d.pending} new ${d.pending === 1 ? 'company' : 'companies'}` : 'Score new companies';
-  $('#pr-score').disabled = !d.pending || pr.scoring;
+  const total = prPending(d);
+  $('#pr-score').textContent = total ? `Score ${waiting}` : 'Nothing new to score';
+  $('#pr-score').disabled = !total || pr.scoring;
+  const accounts = d.accounts || [];
+  const actEmpty = !act.watched ? 'You aren\'t watching anyone yet. Add people under <a href="#" data-goto="watched">Watched</a> – when they post, comment or react to something related to your Context, they show up here.'
+    : act.pending ? `${act.pending} recent ${act.pending === 1 ? 'activity is' : 'activities are'} waiting to be scored by AI.`
+    : act.people.length ? 'No activity matches the filter.'
+    : `None of your ${act.watched} watched ${act.watched === 1 ? 'contact has' : 'contacts have'} done anything related to your Context in the last 45 days (at this score). New activity is fetched daily.`;
+  const actHtml = `<h3 class="pr-section">Activity from watched contacts</h3>${actPeople.length ? actPeople.map((p) => activityCard(p, accounts)).join('') : `<div class="tl-empty">${actEmpty}</div>`}`;
   if (!companies.length) {
     const t = d.totals || {};
     const why = !t.received ? 'No companies have come in yet. Companies are sent to the Company match webhook (see Settings) or searched under Company match.'
       : !t.with_people ? `${t.received} ${t.received === 1 ? 'company has' : 'companies have'} come in, but none of them has a first-degree connection of your LinkedIn accounts${t.failed ? ` (${t.failed} ${t.failed === 1 ? 'search' : 'searches'} failed – see Company match)` : ''}${t.searching ? ` · ${t.searching} still searching` : ''}.`
       : 'No people match the filter – try "All people".';
-    $('#pr-list').innerHTML = `<div class="tl-empty">${d.companies.length || q ? 'No people match the filter – try "All people" or clear the search.' : esc(why)}</div>`;
+    $('#pr-list').innerHTML = `${actHtml}<h3 class="pr-section">Companies</h3><div class="tl-empty">${d.companies.length || q ? 'No people match the filter – try "All people" or clear the search.' : esc(why)}</div>`;
+    bindProspectEvents();
     return;
   }
-  const accounts = d.accounts || [];
-  $('#pr-list').innerHTML = companies.map((c) => {
+  $('#pr-list').innerHTML = actHtml + '<h3 class="pr-section">Companies</h3>' + companies.map((c) => {
     const sig = c.signals[0];
     return `<div class="pr-company" data-company="${c.id}">
       <div class="pr-head">
@@ -677,15 +688,8 @@ function personRow(c, p, accounts) {
   const chosen = pr.open[key] || (p.draft && p.draft.sender_account_id) || p.accounts[0]?.id || accounts[0]?.id;
   const isConnected = connectedIds.has(chosen);
   const senderSelect = accounts.length > 1 ? `<select data-pr-sender="${esc(key)}" title="Send from">${accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === chosen ? 'selected' : ''}>From ${esc(a.name)}${connectedIds.has(a.id) ? ' (connected)' : ''}</option>`).join('')}</select>` : '';
-  const draft = p.draft ? `<div class="pr-draft">
-      <div class="pr-draft-head">${p.draft.mode === 'message' ? 'LinkedIn message' : 'Connection request note'} from ${esc(p.draft.sender_account_name || '')}<span>${p.draft.provider === 'chatgpt' ? 'Written by ChatGPT' : p.draft.provider === 'mock' ? 'Test mode' : 'Written by Claude'}</span></div>
-      <textarea rows="${p.draft.mode === 'message' ? 6 : 4}" data-pr-text="${p.draft.id}" data-limit="${p.draft.mode === 'invite' ? 300 : 1900}">${esc(p.draft.text)}</textarea>
-      <div class="counter" data-pr-count="${p.draft.id}"></div>
-      ${p.draft.error ? `<div class="small error">Last attempt failed: ${esc(p.draft.error)}</div>` : ''}
-      <div class="row"><button class="primary small" data-pr-send="${p.draft.id}">${p.draft.mode === 'message' ? 'Send message' : 'Send connection request'}</button>
-        <button class="small" data-pr-gen="${esc(key)}">Regenerate</button><button class="small danger" data-pr-discard="${p.draft.id}">Discard</button></div>
-    </div>` : '';
-  const sent = p.sent ? `<div class="pr-sent"><span class="chip ok">${p.sent.mode === 'message' ? 'Message sent' : 'Connection request sent'}</span> <span class="muted">${fmtDateTime(p.sent.sent_at)} from ${esc(p.sent.sender_account_name || '')}${p.sent.sent_by ? ' by ' + esc(p.sent.sent_by) : ''}</span><div class="txt">${esc(p.sent.text)}</div></div>` : '';
+  const draft = draftHtml(p.draft, `data-pr-gen="${esc(key)}"`);
+  const sent = sentHtml(p.sent);
   const [fn, ...rest] = (p.name || '?').split(' ');
   return `<div class="pr-person">
     <div class="pr-score ${scoreClass(p.score)}" title="Relevance score">${p.score == null ? '–' : p.score}</div>
@@ -697,6 +701,57 @@ function personRow(c, p, accounts) {
       ${p.draft ? draft : `<div class="pr-actions">${senderSelect}<button class="small ${p.sent ? '' : 'primary'}" data-pr-gen="${esc(key)}">${isConnected ? 'Generate message' : 'Generate connection request'}</button></div>`}
       ${sent}
     </div>
+  </div>`;
+}
+function draftHtml(dr, regenAttr) {
+  if (!dr) return '';
+  return `<div class="pr-draft">
+      <div class="pr-draft-head">${dr.mode === 'message' ? 'LinkedIn message' : 'Connection request note'} from ${esc(dr.sender_account_name || '')}<span>${dr.provider === 'chatgpt' ? 'Written by ChatGPT' : dr.provider === 'mock' ? 'Test mode' : 'Written by Claude'}</span></div>
+      <textarea rows="${dr.mode === 'message' ? 6 : 4}" data-pr-text="${dr.id}" data-limit="${dr.mode === 'invite' ? 300 : 1900}">${esc(dr.text)}</textarea>
+      <div class="counter" data-pr-count="${dr.id}"></div>
+      ${dr.error ? `<div class="small error">Last attempt failed: ${esc(dr.error)}</div>` : ''}
+      <div class="row"><button class="primary small" data-pr-send="${dr.id}">${dr.mode === 'message' ? 'Send message' : 'Send connection request'}</button>
+        <button class="small" ${regenAttr}>Regenerate</button><button class="small danger" data-pr-discard="${dr.id}">Discard</button></div>
+    </div>`;
+}
+function sentHtml(m) {
+  if (!m) return '';
+  return `<div class="pr-sent"><span class="chip ok">${m.mode === 'message' ? 'Message sent' : 'Connection request sent'}</span> <span class="muted">${fmtDateTime(m.sent_at)} from ${esc(m.sender_account_name || '')}${m.sent_by ? ' by ' + esc(m.sent_by) : ''}</span><div class="txt">${esc(m.text)}</div></div>`;
+}
+const ACT_ICON = { post: '✍️', reshare: '🔁', comment: '💬', reaction: '👍' };
+function activityCard(p, accounts) {
+  const connectedIds = new Set(p.accounts.map((a) => a.id));
+  const key = `act|${p.key}`;
+  const chosen = pr.open[key] || (p.draft && p.draft.sender_account_id) || p.accounts[0]?.id || accounts[0]?.id;
+  const isConnected = connectedIds.has(chosen);
+  const senderSelect = accounts.length > 1 ? `<select data-pr-sender="${esc(key)}" title="Send from">${accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === chosen ? 'selected' : ''}>From ${esc(a.name)}${connectedIds.has(a.id) ? ' (connected)' : ''}</option>`).join('')}</select>` : '';
+  const top = p.activities[0];
+  const acts = p.activities.map((a) => {
+    const quote = a.text || a.post_text || '';
+    return `<div class="pa-item">
+      <div class="pr-score ${scoreClass(a.score)}" title="How relevant this activity is to your Context">${a.score}</div>
+      <div class="pa-body">
+        <div class="pa-what">${ACT_ICON[a.type] || '•'} ${esc(a.what[0].toUpperCase() + a.what.slice(1))} · <span class="muted">${a.approx ? '~' : ''}${fmtDateTime(a.at)}</span>${a.post_url ? ` · ${tlLink(a.post_url, 'View on LinkedIn')}` : ''}</div>
+        ${quote ? `<div class="pa-quote">${esc(quote)}</div>` : ''}
+        ${a.text && a.post_text ? `<div class="pa-quote sub">${a.post_author_name ? esc(a.post_author_name) + ': ' : ''}${esc(a.post_text)}</div>` : ''}
+        ${a.reason ? `<div class="pr-reason">${esc(a.reason)}${a.angle ? ` <span class="angle">Angle: ${esc(a.angle)}</span>` : ''}</div>` : ''}
+        <div class="pr-actions">${p.draft ? '' : `<button class="small" data-pa-gen="${a.id}" data-pa-key="${esc(key)}">${isConnected ? 'Write message about this' : 'Write connection request about this'}</button>`}<button class="small ghost" data-pa-dismiss="${a.id}" title="Hide this activity">Not relevant</button></div>
+      </div>
+    </div>`;
+  }).join('');
+  return `<div class="pr-company pa-card">
+    <div class="pr-head">
+      ${p.picture ? `<img class="pa-pic" src="${esc(p.picture)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="sq c-blue big">${esc((p.name || '?').slice(0, 2).toUpperCase())}</span>`}
+      <div class="pr-head-body">
+        <h2>${tlLink(p.profile_url, esc(p.name || 'Unknown'))}</h2>
+        <div class="pr-title">${esc(p.headline || '')}</div>
+        <div class="pr-meta">${p.accounts.length ? p.accounts.map((a) => `<span class="chip info">Connected to ${esc(a.name)}</span>`).join('') : '<span class="chip">Not connected</span>'}</div>
+      </div>
+      <div class="pr-head-actions">${p.draft ? '' : `${senderSelect}<button class="small primary" data-pa-gen="${top.id}" data-pa-key="${esc(key)}">${isConnected ? 'Generate message' : 'Generate connection request'}</button>`}</div>
+    </div>
+    ${p.draft ? `<div class="pa-draft">${draftHtml(p.draft, `data-pa-gen="${p.draft.activity_id || top.id}" data-pa-key="${esc(key)}"`)}</div>` : ''}
+    ${p.sent ? `<div class="pa-draft">${sentHtml(p.sent)}</div>` : ''}
+    ${acts}
   </div>`;
 }
 function bindProspectEvents() {
@@ -716,6 +771,21 @@ function bindProspectEvents() {
     } catch (err) { toast(err.message, true); }
     loadProspects();
   }));
+  $$('[data-pa-gen]').forEach((b) => b.addEventListener('click', async () => {
+    const sel = $(`[data-pr-sender="${CSS.escape(b.dataset.paKey)}"]`);
+    $$(`[data-pa-key="${CSS.escape(b.dataset.paKey)}"]`).forEach((x) => { x.disabled = true; });
+    b.textContent = 'Writing…';
+    try {
+      await api('/v2/prospects/activity/generate', { body: { activityId: Number(b.dataset.paGen), senderAccountId: sel ? sel.value : (pr.open[b.dataset.paKey] || null) } });
+    } catch (err) { toast(err.message, true); }
+    loadProspects();
+  }));
+  $$('[data-pa-dismiss]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await api(`/v2/prospects/activity/${b.dataset.paDismiss}/dismiss`, { body: {} }); } catch (err) { toast(err.message, true); }
+    loadProspects();
+  }));
+  $$('#pr-list [data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); switchV2Tab(a.dataset.goto); }));
   $$('[data-pr-text]').forEach((ta) => {
     const counter = $(`[data-pr-count="${ta.dataset.prText}"]`);
     const upd = () => { const n = ta.value.length; const lim = Number(ta.dataset.limit); counter.textContent = `${n} / ${lim}`; counter.classList.toggle('over', n > lim); };
@@ -740,7 +810,8 @@ async function scoreProspects({ auto = false } = {}) {
   let rounds = 0;
   try {
     while (rounds++ < 25) {
-      pr.progress = `Scoring people with AI … ${pr.data?.pending ?? ''} ${pr.data?.pending === 1 ? 'company' : 'companies'} left`;
+      const left = pr.data ? prPending(pr.data) : '';
+      pr.progress = `Scoring with AI … ${left} ${left === 1 ? 'item' : 'items'} left`;
       renderProspects();
       const r = await api('/v2/prospects/score', { body: {} });
       if (r.errors && r.errors.length) { pr.aiError = r.errors[0]; pr.data.aiReady = false; break; }

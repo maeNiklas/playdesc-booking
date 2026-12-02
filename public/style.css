@@ -403,3 +403,19 @@ dialog::backdrop { background: rgba(20, 22, 31, .35); }
   .grid2 { grid-template-columns: 1fr; }
   .toolbar input, .toolbar select { max-width: none; flex: 1 1 160px; }
 }
+
+/* Prospects: activity signals from watched contacts */
+.pr-section { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 8px; font-weight: 600; }
+.pr-section:first-child { margin-top: 4px; }
+.pa-pic { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; }
+.pa-card .pr-head h2 a { color: inherit; text-decoration: none; } .pa-card .pr-head h2 a:hover { text-decoration: underline; }
+.pa-card .pr-head-actions { flex-wrap: wrap; justify-content: flex-end; }
+.pa-card .pr-head-actions select { width: auto; max-width: 220px; padding: 4px 8px; font-size: 13px; }
+.pa-draft { padding: 0 14px 12px; border-bottom: 1px solid var(--border); }
+.pa-item { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; padding: 12px 14px; border-top: 1px solid var(--border); }
+.pa-item:first-of-type { border-top: 0; }
+.pa-what { font-size: 13px; font-weight: 600; }
+.pa-quote { font-size: 13px; color: #374151; margin-top: 4px; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.pa-quote.sub { color: var(--muted); padding-left: 10px; border-left: 3px solid var(--border); -webkit-line-clamp: 2; }
+@media (max-width: 640px) { .pa-card .pr-head { flex-wrap: wrap; } .pa-card .pr-head-actions { width: 100%; justify-content: flex-start; } }
+button.ghost { background: transparent; border-color: transparent; color: var(--muted); } button.ghost:hover { background: var(--hover); }

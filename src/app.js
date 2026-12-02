@@ -52,6 +52,10 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
         r.watched = await ctx.activities.scanWatched({ maxContacts: 8, timeBudgetMs: 30000 });
       } catch (err) { r.activitiesError = err.message; }
     }
+    if (ctx.prospects) {
+      // Judge new activities of watched contacts against the Context so they show up under Prospects.
+      try { r.activityScores = await ctx.prospects.scoreActivities(); } catch (err) { r.activityScoresError = err.message; }
+    }
     if (ctx.outgoing) {
       try { r.webhooks = await ctx.outgoing.deliverPending(); } catch (err) { r.webhooksError = err.message; }
     }
@@ -378,14 +382,32 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.get('/api/v2/prospects', requireAdmin, wrap(async (req, res) => {
     const { prospects, connections } = await getCtx();
     const minScore = Math.max(0, Math.min(100, Number(req.query.minScore) || 0));
-    const [data, accounts] = await Promise.all([prospects.list({ minScore }), connections.linkedinAccounts().catch(() => [])]);
-    res.json({ ...data, accounts });
+    const [data, activity, accounts] = await Promise.all([prospects.list({ minScore }), prospects.activityList({ minScore }), connections.linkedinAccounts().catch(() => [])]);
+    res.json({ ...data, activity, accounts });
   }));
   app.post('/api/v2/prospects/score', requireAdmin, wrap(async (req, res) => {
     const { prospects } = await getCtx();
     const b = req.body || {};
     if (b.lookupId) return res.json(await prospects.scoreCompany(toId(b.lookupId)));
-    res.json(await prospects.scorePending({ max: 1, timeBudgetMs: 5000 }));
+    // Companies first, then watched contacts' activities – one AI request per call.
+    const r = await prospects.scorePending({ max: 1, timeBudgetMs: 5000 });
+    if (r.scored || r.errors.length) return res.json({ ...r, remaining: r.remaining + await prospects.pendingActivityCount() });
+    try {
+      const a = await prospects.scoreActivities();
+      res.json({ scored: a.scored, remaining: r.remaining + a.remaining, errors: [] });
+    } catch (err) {
+      res.json({ scored: 0, remaining: r.remaining + await prospects.pendingActivityCount(), errors: [err.message] });
+    }
+  }));
+  app.post('/api/v2/prospects/activity/generate', requireAdmin, wrap(async (req, res) => {
+    const { prospects } = await getCtx();
+    const b = req.body || {};
+    res.json(await prospects.generateForActivity({ activityId: toId(b.activityId), senderAccountId: b.senderAccountId || null, user: req.user }));
+  }));
+  app.post('/api/v2/prospects/activity/:id/dismiss', requireAdmin, wrap(async (req, res) => {
+    const { prospects } = await getCtx();
+    await prospects.dismissActivity(toId(req.params.id));
+    res.json({ ok: true });
   }));
   app.post('/api/v2/prospects/generate', requireAdmin, wrap(async (req, res) => {
     const { prospects } = await getCtx();
