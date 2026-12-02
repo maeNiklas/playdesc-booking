@@ -113,6 +113,21 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
       const data = await get('/accounts?count=500');
       return { items: data.items || [], total: data.total ?? (data.items || []).length };
     },
+    /** Connection status between a given connected account and a profile. 1 credit. */
+    async checkConnectionFor(forAccountId, profileUrl) {
+      const data = await call('network', null, null, { account_id: forAccountId, action: 'check_invitation', params: { profile_url: profileUrl } });
+      return { status: mapInvitationState(data), raw: data };
+    },
+    /** Direct message from a given connected account. */
+    async sendMessageFor(forAccountId, profileUrl, messageText) {
+      return call('messages', null, null, { account_id: forAccountId, action: 'send', params: { profile_url: profileUrl, message_text: messageText } });
+    },
+    /** Connection request (with optional note) from a given connected account. */
+    async inviteFor(forAccountId, profileUrl, message) {
+      const params = { profile_url: profileUrl };
+      if (message) params.message = message;
+      return call('network', null, null, { account_id: forAccountId, action: 'invite', params });
+    },
     async checkConnection(profileUrl) {
       const data = await call('network', 'check_invitation', { profile_url: profileUrl });
       return { status: mapInvitationState(data), raw: data };
@@ -179,6 +194,9 @@ function createMockClient({ log = console.log } = {}) {
   const invited = new Set();
   return {
     mock: true,
+    async checkConnectionFor(forAccountId, url) { return this.checkConnection(url); },
+    async sendMessageFor(forAccountId, url, text) { log(`[MOCK] Message from ${forAccountId}`); return this.sendMessage(url, text); },
+    async inviteFor(forAccountId, url, message) { log(`[MOCK] Connection request from ${forAccountId}`); return this.invite(url, message); },
     async checkConnection(url) {
       if (/connected/i.test(url) || accepted.has(url)) return { status: 'connected' };
       if (invited.has(url)) {

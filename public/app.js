@@ -111,7 +111,9 @@ function switchV2Tab(tab) {
   if (tab === 'webhooks') loadWebhooks();
   if (tab === 'watched') loadWatched();
   if (tab === 'companies') loadCompanies();
-  if (tab === 'settings') loadSettings();
+  if (tab === 'settings') { loadSettings(); loadAiSettings(); }
+  if (tab === 'context') loadContext();
+  if (tab === 'prospects') openProspects();
 }
 $$('[data-v2tab]').forEach((b) => b.addEventListener('click', () => switchV2Tab(b.dataset.v2tab)));
 
@@ -476,6 +478,277 @@ $('#fm-form').addEventListener('submit', async (e) => {
   loadCompanies();
 });
 $$('[data-goto-settings]').forEach((b) => b.addEventListener('click', () => switchV2Tab('settings')));
+
+// ---------------- Version 2: AI settings ----------------
+async function loadAiSettings() {
+  try {
+    const c = await api('/v2/ai');
+    const status = (p) => p.configured ? `<span class="chip ok">Connected · ${esc(p.masked)}</span>` : p.unreadable ? '<span class="chip warn">Re-enter the key</span>' : '<span class="chip neutral">Not connected</span>';
+    $('#ai-claude-status').innerHTML = status(c.claude);
+    $('#ai-openai-status').innerHTML = status(c.openai);
+    $('#ai-claude-model').textContent = `Model: ${c.claude.model}`;
+    $('#ai-openai-model').value = c.openai.model || '';
+    $('#ai-language').value = c.language;
+  } catch (err) { toast(err.message, true); }
+}
+$$('[data-ai-save]').forEach((b) => b.addEventListener('click', async () => {
+  const p = b.dataset.aiSave;
+  const body = p === 'claude' ? { anthropicKey: $('#ai-claude-key').value } : { openaiModel: $('#ai-openai-model').value };
+  if (p === 'chatgpt' && $('#ai-openai-key').value.trim()) body.openaiKey = $('#ai-openai-key').value;
+  if (p === 'claude' && !body.anthropicKey.trim()) return toast('Paste the Claude API key first.', true);
+  try { await api('/v2/ai', { method: 'PUT', body }); $('#ai-claude-key').value = ''; $('#ai-openai-key').value = ''; toast('Saved'); } catch (err) { toast(err.message, true); }
+  loadAiSettings();
+}));
+$$('[data-ai-remove]').forEach((b) => b.addEventListener('click', async () => {
+  const p = b.dataset.aiRemove;
+  if (!confirm(`Remove the ${p === 'claude' ? 'Claude' : 'ChatGPT'} API key?`)) return;
+  try { await api('/v2/ai', { method: 'PUT', body: p === 'claude' ? { anthropicKey: '' } : { openaiKey: '' } }); toast('Removed'); } catch (err) { toast(err.message, true); }
+  loadAiSettings();
+}));
+$$('[data-ai-test]').forEach((b) => b.addEventListener('click', async () => {
+  b.disabled = true; b.textContent = 'Testing…';
+  try { const r = await api('/v2/ai/test', { body: { provider: b.dataset.aiTest } }); toast(r.ok ? `Works – answered by ${r.model}` : `Failed: ${r.error}`, !r.ok); } catch (err) { toast(err.message, true); }
+  b.disabled = false; b.textContent = 'Test';
+}));
+$('#ai-language').addEventListener('change', async (e) => {
+  try { await api('/v2/ai', { method: 'PUT', body: { language: e.target.value } }); toast('Saved'); } catch (err) { toast(err.message, true); }
+});
+
+// ---------------- Version 2: Context ----------------
+const cx = { editing: null, expanded: new Set() };
+/** Small, safe markdown renderer: the text is escaped first, then a few markdown patterns are turned into HTML. */
+function mdToHtml(md) {
+  const inline = (s) => esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  const out = [];
+  let list = null, inCode = false, code = [];
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const line of String(md || '').split('\n')) {
+    if (/^```/.test(line)) { if (inCode) { out.push(`<pre>${esc(code.join('\n'))}</pre>`); code = []; inCode = false; } else { closeList(); inCode = true; } continue; }
+    if (inCode) { code.push(line); continue; }
+    let m;
+    if ((m = line.match(/^(#{1,6})\s+(.*)$/))) { closeList(); const n = Math.min(m[1].length, 3); out.push(`<h${n}>${inline(m[2])}</h${n}>`); }
+    else if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) { if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; } out.push(`<li>${inline(m[1])}</li>`); }
+    else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (list !== 'ol') { closeList(); out.push('<ol>'); list = 'ol'; } out.push(`<li>${inline(m[1])}</li>`); }
+    else if ((m = line.match(/^>\s?(.*)$/))) { closeList(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); }
+    else if (/^\s*(---|\*\*\*)\s*$/.test(line)) { closeList(); out.push('<hr>'); }
+    else if (!line.trim()) { closeList(); }
+    else { closeList(); out.push(`<p>${inline(line)}</p>`); }
+  }
+  if (inCode) out.push(`<pre>${esc(code.join('\n'))}</pre>`);
+  closeList();
+  return out.join('');
+}
+async function loadContext() {
+  try {
+    const { docs } = await api('/v2/context');
+    renderContext(docs);
+  } catch (err) { $('#cx-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}</div>`; }
+}
+function renderContext(docs) {
+  const editing = cx.editing;
+  const editor = (d) => `<div class="cx-edit">
+      <label>Name <input id="cx-name" value="${esc(d.name || '')}" placeholder="e.g. offer.md"></label>
+      <label>Markdown <textarea id="cx-content" rows="16" placeholder="# What we do&#10;&#10;We help …">${esc(d.content || '')}</textarea></label>
+      <div class="row"><button class="primary" id="cx-save">Save</button><button id="cx-cancel">Cancel</button><span class="muted small" id="cx-size"></span></div>
+    </div>`;
+  const items = docs.map((d) => editing === d.id ? `<div class="cx-doc">${editor(d)}</div>` : `
+    <div class="cx-doc ${d.enabled ? '' : 'off'} ${cx.expanded.has(d.id) ? 'expanded' : ''}">
+      <div class="cx-doc-head">
+        <span class="sq c-indigo">MD</span>
+        <span class="name">${esc(d.name)}</span>
+        <span class="meta">${Number(d.size).toLocaleString('en')} characters · updated ${fmtDateTime(d.updated_at)}${d.updated_by ? ' by ' + esc(d.updated_by) : ''}</span>
+        <label class="cx-toggle" title="Only active documents are used by the AI"><input type="checkbox" data-cx-toggle="${d.id}" ${d.enabled ? 'checked' : ''}> Active</label>
+        <button class="small" data-cx-expand="${d.id}">${cx.expanded.has(d.id) ? 'Collapse' : 'Expand'}</button>
+        <button class="small" data-cx-edit="${d.id}">Edit</button>
+        <button class="small danger" data-cx-del="${d.id}">Delete</button>
+      </div>
+      <div class="cx-body md">${mdToHtml(d.content)}</div>
+    </div>`).join('');
+  const newEditor = editing === 'new' ? `<div class="cx-doc">${editor({})}</div>` : '';
+  $('#cx-list').innerHTML = newEditor + items || '<div class="tl-empty">No context yet. Upload one or more <strong>.md</strong> files – for example your offer, ideal customer profile, case studies and tone of voice – or click <strong>+ New document</strong>.</div>';
+  if (!docs.length && editing !== 'new') $('#cx-list').innerHTML = '<div class="tl-empty">No context yet. Upload one or more <strong>.md</strong> files – for example your offer, ideal customer profile, case studies and tone of voice – or click <strong>+ New document</strong>.</div>';
+  $$('[data-cx-toggle]').forEach((c) => c.addEventListener('change', async () => {
+    try { renderContext((await api('/v2/context/' + c.dataset.cxToggle, { method: 'PUT', body: { enabled: c.checked } })).docs); } catch (err) { toast(err.message, true); }
+  }));
+  $$('[data-cx-expand]').forEach((b) => b.addEventListener('click', () => { const id = Number(b.dataset.cxExpand); cx.expanded.has(id) ? cx.expanded.delete(id) : cx.expanded.add(id); renderContext(docs); }));
+  $$('[data-cx-edit]').forEach((b) => b.addEventListener('click', () => { cx.editing = Number(b.dataset.cxEdit); renderContext(docs); }));
+  $$('[data-cx-del]').forEach((b) => b.addEventListener('click', async () => {
+    const d = docs.find((x) => x.id == b.dataset.cxDel);
+    if (!confirm(`Delete "${d.name}"?`)) return;
+    try { renderContext((await api('/v2/context/' + d.id, { method: 'DELETE' })).docs); } catch (err) { toast(err.message, true); }
+  }));
+  const ta = $('#cx-content');
+  if (ta) {
+    const size = () => { $('#cx-size').textContent = `${ta.value.length.toLocaleString('en')} characters`; };
+    ta.addEventListener('input', size); size();
+    $('#cx-cancel').addEventListener('click', () => { cx.editing = null; renderContext(docs); });
+    $('#cx-save').addEventListener('click', async () => {
+      const body = { name: $('#cx-name').value, content: ta.value };
+      try {
+        const r = editing === 'new' ? await api('/v2/context', { body }) : await api('/v2/context/' + editing, { method: 'PUT', body });
+        cx.editing = null; toast('Saved'); renderContext(r.docs);
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+}
+$('#cx-new').addEventListener('click', async () => { cx.editing = 'new'; renderContext((await api('/v2/context')).docs); $('#cx-name')?.focus(); });
+$('#cx-upload').addEventListener('change', async (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  let ok = 0;
+  for (const f of files) {
+    if (f.size > 2 * 1024 * 1024) { toast(`${f.name} is too large (max 2 MB).`, true); continue; }
+    const buf = await f.arrayBuffer();
+    let text = new TextDecoder('utf-8').decode(buf);
+    if (text.includes('�')) text = new TextDecoder('windows-1252').decode(buf);
+    try { await api('/v2/context', { body: { name: f.name, content: text } }); ok++; } catch (err) { toast(`${f.name}: ${err.message}`, true); }
+  }
+  if (ok) toast(`${ok} ${ok === 1 ? 'document' : 'documents'} uploaded`);
+  loadContext();
+});
+
+// ---------------- Version 2: Prospects ----------------
+const pr = { data: null, scoring: false, open: {} };
+const scoreClass = (s) => (s == null ? 's-none' : s >= 75 ? 's-high' : s >= 50 ? 's-mid' : 's-low');
+async function openProspects() {
+  await loadProspects();
+  if (pr.data && pr.data.pending && pr.data.aiReady !== false) scoreProspects({ auto: true });
+}
+async function loadProspects() {
+  try {
+    const data = await api('/v2/prospects?minScore=' + $('#pr-min').value);
+    pr.data = data;
+    renderProspects();
+  } catch (err) { $('#pr-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}</div>`; }
+}
+function renderProspects() {
+  const d = pr.data;
+  if (!d) return;
+  const q = $('#pr-search').value.trim().toLowerCase();
+  const companies = d.companies.map((c) => {
+    if (!q || `${c.name} ${c.domain}`.toLowerCase().includes(q)) return c;
+    const people = c.people.filter((p) => `${p.name} ${p.headline}`.toLowerCase().includes(q));
+    return people.length ? { ...c, people } : null;
+  }).filter(Boolean);
+  const people = companies.reduce((n, c) => n + c.people.length, 0);
+  $('#pr-sub').textContent = `${people} ${people === 1 ? 'person' : 'people'} at ${companies.length} ${companies.length === 1 ? 'company' : 'companies'}${d.pending ? ` · ${d.pending} ${d.pending === 1 ? 'company' : 'companies'} not scored yet` : ''}`;
+  const notes = [];
+  if (!d.contextDocs) notes.push('<div><span class="chip warn">No context</span> Add documents under <a href="#" data-goto="context">Context</a> so the AI knows what you do – scores and messages get much better.</div>');
+  if (pr.progress) notes.push(`<div>${esc(pr.progress)}</div>`);
+  $('#pr-notice').innerHTML = notes.join('');
+  $$('#pr-notice [data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); switchV2Tab(a.dataset.goto); }));
+  $('#pr-score').textContent = d.pending ? `Score ${d.pending} new ${d.pending === 1 ? 'company' : 'companies'}` : 'Score new companies';
+  $('#pr-score').disabled = !d.pending || pr.scoring;
+  if (!companies.length) {
+    $('#pr-list').innerHTML = `<div class="tl-empty">${d.companies.length || q ? 'No people match the filter.' : 'No matched companies with connections yet. Companies appear here when they come in via the Company match webhook and someone in your network works there.'}</div>`;
+    return;
+  }
+  const accounts = d.accounts || [];
+  $('#pr-list').innerHTML = companies.map((c) => {
+    const sig = c.signals[0];
+    return `<div class="pr-company" data-company="${c.id}">
+      <div class="pr-head">
+        <span class="sq c-teal big">${esc((c.name || '?').slice(0, 2).toUpperCase())}</span>
+        <div class="pr-head-body">
+          <h2>${esc(c.name)}</h2>
+          <div class="muted small">${[c.domain ? esc(c.domain) : '', c.linkedin_url ? tlLink(c.linkedin_url, 'LinkedIn page') : '', c.scored_at ? `scored ${fmtDateTime(c.scored_at)}` : 'not scored yet'].filter(Boolean).join(' · ')}${c.stale ? ' · <span class="chip warn">Context changed</span>' : ''}</div>
+          ${sig ? `<div class="pr-signal">⚡ ${esc(sig.text)}</div>` : '<div class="pr-signal muted">No signal received.</div>'}
+        </div>
+        <div class="pr-head-actions"><button class="small" data-pr-rescore="${c.id}">${c.scored_at ? 'Rescore' : 'Score'}</button></div>
+      </div>
+      ${c.people.map((p) => personRow(c, p, accounts)).join('')}
+    </div>`;
+  }).join('');
+  bindProspectEvents();
+}
+function personRow(c, p, accounts) {
+  const connectedIds = new Set(p.accounts.map((a) => a.id));
+  const key = `${c.id}|${p.key}`;
+  const chosen = pr.open[key] || (p.draft && p.draft.sender_account_id) || p.accounts[0]?.id || accounts[0]?.id;
+  const isConnected = connectedIds.has(chosen);
+  const senderSelect = accounts.length > 1 ? `<select data-pr-sender="${esc(key)}" title="Send from">${accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === chosen ? 'selected' : ''}>From ${esc(a.name)}${connectedIds.has(a.id) ? ' (connected)' : ''}</option>`).join('')}</select>` : '';
+  const draft = p.draft ? `<div class="pr-draft">
+      <div class="pr-draft-head">${p.draft.mode === 'message' ? 'LinkedIn message' : 'Connection request note'} from ${esc(p.draft.sender_account_name || '')}<span>${p.draft.provider === 'chatgpt' ? 'Written by ChatGPT' : p.draft.provider === 'mock' ? 'Test mode' : 'Written by Claude'}</span></div>
+      <textarea rows="${p.draft.mode === 'message' ? 6 : 4}" data-pr-text="${p.draft.id}" data-limit="${p.draft.mode === 'invite' ? 300 : 1900}">${esc(p.draft.text)}</textarea>
+      <div class="counter" data-pr-count="${p.draft.id}"></div>
+      ${p.draft.error ? `<div class="small error">Last attempt failed: ${esc(p.draft.error)}</div>` : ''}
+      <div class="row"><button class="primary small" data-pr-send="${p.draft.id}">${p.draft.mode === 'message' ? 'Send message' : 'Send connection request'}</button>
+        <button class="small" data-pr-gen="${esc(key)}">Regenerate</button><button class="small danger" data-pr-discard="${p.draft.id}">Discard</button></div>
+    </div>` : '';
+  const sent = p.sent ? `<div class="pr-sent"><span class="chip ok">${p.sent.mode === 'message' ? 'Message sent' : 'Connection request sent'}</span> <span class="muted">${fmtDateTime(p.sent.sent_at)} from ${esc(p.sent.sender_account_name || '')}${p.sent.sent_by ? ' by ' + esc(p.sent.sent_by) : ''}</span><div class="txt">${esc(p.sent.text)}</div></div>` : '';
+  const [fn, ...rest] = (p.name || '?').split(' ');
+  return `<div class="pr-person">
+    <div class="pr-score ${scoreClass(p.score)}" title="Relevance score">${p.score == null ? '–' : p.score}</div>
+    <div>
+      <div class="pr-name">${tlLink(p.profile_url, esc(p.name || 'Unknown'))}</div>
+      <div class="pr-title">${esc(p.headline || '')}${p.location ? ` · <span class="muted">${esc(p.location)}</span>` : ''}</div>
+      ${p.reason ? `<div class="pr-reason">${esc(p.reason)}${p.angle ? ` <span class="angle">Angle: ${esc(p.angle)}</span>` : ''}</div>` : ''}
+      <div class="pr-meta">${p.accounts.map((a) => `<span class="chip info">Connected to ${esc(a.name)}</span>`).join('')}</div>
+      ${p.draft ? draft : `<div class="pr-actions">${senderSelect}<button class="small ${p.sent ? '' : 'primary'}" data-pr-gen="${esc(key)}">${isConnected ? 'Generate message' : 'Generate connection request'}</button></div>`}
+      ${sent}
+    </div>
+  </div>`;
+}
+function bindProspectEvents() {
+  $$('[data-pr-rescore]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Scoring…';
+    try { await api('/v2/prospects/score', { body: { lookupId: Number(b.dataset.prRescore) } }); } catch (err) { toast(err.message, true); }
+    loadProspects();
+  }));
+  $$('[data-pr-sender]').forEach((s) => s.addEventListener('change', () => { pr.open[s.dataset.prSender] = s.value; renderProspects(); }));
+  $$('[data-pr-gen]').forEach((b) => b.addEventListener('click', async () => {
+    const [lookupId, ...rest] = b.dataset.prGen.split('|');
+    const personKey = rest.join('|');
+    const sel = $(`[data-pr-sender="${CSS.escape(b.dataset.prGen)}"]`);
+    b.disabled = true; b.textContent = 'Writing…';
+    try {
+      await api('/v2/prospects/generate', { body: { lookupId: Number(lookupId), personKey, senderAccountId: sel ? sel.value : (pr.open[b.dataset.prGen] || null) } });
+    } catch (err) { toast(err.message, true); }
+    loadProspects();
+  }));
+  $$('[data-pr-text]').forEach((ta) => {
+    const counter = $(`[data-pr-count="${ta.dataset.prText}"]`);
+    const upd = () => { const n = ta.value.length; const lim = Number(ta.dataset.limit); counter.textContent = `${n} / ${lim}`; counter.classList.toggle('over', n > lim); };
+    ta.addEventListener('input', upd); upd();
+  });
+  $$('[data-pr-send]').forEach((b) => b.addEventListener('click', async () => {
+    const id = b.dataset.prSend;
+    const text = $(`[data-pr-text="${id}"]`).value;
+    if (!confirm(`${b.textContent}?`)) return;
+    b.disabled = true; b.textContent = 'Sending…';
+    try { const r = await api(`/v2/prospects/messages/${id}/send`, { body: { text } }); toast(r.mode === 'message' ? 'Message sent ✔' : 'Connection request sent ✔'); } catch (err) { toast(err.message, true); }
+    loadProspects();
+  }));
+  $$('[data-pr-discard]').forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/v2/prospects/messages/${b.dataset.prDiscard}/discard`, { body: {} }); } catch (err) { toast(err.message, true); }
+    loadProspects();
+  }));
+}
+async function scoreProspects({ auto = false } = {}) {
+  if (pr.scoring) return;
+  pr.scoring = true;
+  let rounds = 0;
+  try {
+    while (rounds++ < 25) {
+      pr.progress = `Scoring people with AI … ${pr.data?.pending ?? ''} ${pr.data?.pending === 1 ? 'company' : 'companies'} left`;
+      renderProspects();
+      const r = await api('/v2/prospects/score', { body: {} });
+      if (r.errors && r.errors.length) { if (!auto || !/No AI provider/.test(r.errors[0])) toast(r.errors[0], true); pr.data.aiReady = false; break; }
+      await loadProspects();
+      if (!r.remaining || !r.scored) break;
+    }
+  } catch (err) { if (!auto) toast(err.message, true); }
+  pr.progress = null;
+  pr.scoring = false;
+  renderProspects();
+}
+$('#pr-score').addEventListener('click', () => scoreProspects());
+$('#pr-min').addEventListener('change', loadProspects);
+$('#pr-search').addEventListener('input', renderProspects);
 
 // ---------------- Version 2: Settings ----------------
 async function loadSettings() {

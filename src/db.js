@@ -166,6 +166,22 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS company_signals_lookup ON company_signals (lookup_id, received_at DESC);
 
+  ALTER TABLE company_lookups ADD COLUMN IF NOT EXISTS scored_at TIMESTAMPTZ;
+  ALTER TABLE company_lookups ADD COLUMN IF NOT EXISTS scored_context_hash TEXT;
+  ALTER TABLE company_lookups ADD COLUMN IF NOT EXISTS scored_signal_count INTEGER;
+
+  -- Version 2: context documents (markdown) describing what we do, used by the AI
+  CREATE TABLE IF NOT EXISTS context_docs (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    content TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    created_by TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+
   CREATE TABLE IF NOT EXISTS company_lookup_matches (
     id SERIAL PRIMARY KEY,
     lookup_id INTEGER NOT NULL REFERENCES company_lookups(id) ON DELETE CASCADE,
@@ -178,6 +194,45 @@ const SCHEMA = `
     profile_picture TEXT
   );
   CREATE INDEX IF NOT EXISTS company_lookup_matches_lookup ON company_lookup_matches (lookup_id);
+
+  -- Version 2: AI relevance score per person at a matched company
+  CREATE TABLE IF NOT EXISTS prospect_scores (
+    id SERIAL PRIMARY KEY,
+    lookup_id INTEGER NOT NULL REFERENCES company_lookups(id) ON DELETE CASCADE,
+    person_key TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    reason TEXT,
+    angle TEXT,
+    provider TEXT,
+    model TEXT,
+    context_hash TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (lookup_id, person_key)
+  );
+
+  -- Version 2: AI-written LinkedIn messages / connection-request notes
+  CREATE TABLE IF NOT EXISTS prospect_messages (
+    id SERIAL PRIMARY KEY,
+    lookup_id INTEGER NOT NULL REFERENCES company_lookups(id) ON DELETE CASCADE,
+    person_key TEXT NOT NULL,
+    person_name TEXT,
+    profile_url TEXT,
+    sender_account_id TEXT NOT NULL,
+    sender_account_name TEXT,
+    -- message | invite
+    mode TEXT NOT NULL,
+    text TEXT NOT NULL,
+    -- draft | sending | sent | discarded
+    status TEXT NOT NULL DEFAULT 'draft',
+    provider TEXT,
+    model TEXT,
+    error TEXT,
+    created_by TEXT NOT NULL DEFAULT '',
+    sent_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    sent_at TIMESTAMPTZ
+  );
+  CREATE INDEX IF NOT EXISTS prospect_messages_lookup ON prospect_messages (lookup_id, person_key);
 
   -- Version 2: outgoing webhooks for new contacts
   CREATE TABLE IF NOT EXISTS outgoing_webhooks (

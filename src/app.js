@@ -333,6 +333,75 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ inboundUrl: `${origin(req)}/api/inbound/company?token=${token}` });
   }));
 
+  // ---------- Version 2: AI providers (admins only) ----------
+  app.get('/api/v2/ai', requireAdmin, wrap(async (req, res) => {
+    const { ai } = await getCtx();
+    res.json(await ai.publicConfig());
+  }));
+  app.put('/api/v2/ai', requireAdmin, wrap(async (req, res) => {
+    const { ai } = await getCtx();
+    const b = req.body || {};
+    res.json(await ai.saveConfig({ anthropicKey: b.anthropicKey, openaiKey: b.openaiKey, openaiModel: b.openaiModel, language: b.language }));
+  }));
+  app.post('/api/v2/ai/test', requireAdmin, wrap(async (req, res) => {
+    const { ai } = await getCtx();
+    const provider = req.body && req.body.provider === 'chatgpt' ? 'chatgpt' : 'claude';
+    res.json(await ai.test(provider));
+  }));
+
+  // ---------- Version 2: context documents (admins only) ----------
+  app.get('/api/v2/context', requireAdmin, wrap(async (req, res) => {
+    const { prospects } = await getCtx();
+    res.json({ docs: await prospects.listDocs() });
+  }));
+  app.post('/api/v2/context', requireAdmin, express.json({ limit: '2mb' }), wrap(async (req, res) => {
+    const { prospects } = await getCtx();
+    const b = req.body || {};
+    const id = await prospects.saveDoc({ name: b.name, content: b.content, enabled: b.enabled }, req.user);
+    res.json({ id, docs: await prospects.listDocs() });
+  }));
+  app.put('/api/v2/context/:id', requireAdmin, wrap(async (req, res) => {
+    const { prospects } = await getCtx();
+    const b = req.body || {};
+    const id = toId(req.params.id);
+    if (b.content === undefined && b.name === undefined) await prospects.setDocEnabled(id, b.enabled);
+    else await prospects.saveDoc({ id, name: b.name, content: b.content, enabled: b.enabled }, req.user);
+    res.json({ docs: await prospects.listDocs() });
+  }));
+  app.delete('/api/v2/context/:id', requireAdmin, wrap(async (req, res) => {
+    const { prospects } = await getCtx();
+    await prospects.deleteDoc(toId(req.params.id));
+    res.json({ docs: await prospects.listDocs() });
+  }));
+
+  // ---------- Version 2: prospects (admins only) ----------
+  app.get('/api/v2/prospects', requireAdmin, wrap(async (req, res) => {
+    const { prospects, connections } = await getCtx();
+    const minScore = Math.max(0, Math.min(100, Number(req.query.minScore) || 0));
+    const [data, accounts] = await Promise.all([prospects.list({ minScore }), connections.linkedinAccounts().catch(() => [])]);
+    res.json({ ...data, accounts });
+  }));
+  app.post('/api/v2/prospects/score', requireAdmin, wrap(async (req, res) => {
+    const { prospects } = await getCtx();
+    const b = req.body || {};
+    if (b.lookupId) return res.json(await prospects.scoreCompany(toId(b.lookupId)));
+    res.json(await prospects.scorePending({ max: 1, timeBudgetMs: 5000 }));
+  }));
+  app.post('/api/v2/prospects/generate', requireAdmin, wrap(async (req, res) => {
+    const { prospects } = await getCtx();
+    const b = req.body || {};
+    res.json(await prospects.generate({ lookupId: toId(b.lookupId), personKey: String(b.personKey || ''), senderAccountId: b.senderAccountId || null, user: req.user }));
+  }));
+  app.post('/api/v2/prospects/messages/:id/send', requireAdmin, wrap(async (req, res) => {
+    const { prospects } = await getCtx();
+    res.json(await prospects.send(toId(req.params.id), { text: req.body && req.body.text, user: req.user }));
+  }));
+  app.post('/api/v2/prospects/messages/:id/discard', requireAdmin, wrap(async (req, res) => {
+    const { prospects } = await getCtx();
+    await prospects.discard(toId(req.params.id));
+    res.json({ ok: true });
+  }));
+
   // ---------- Version 2: outgoing webhooks (admins only) ----------
   app.get('/api/v2/webhooks', requireAdmin, wrap(async (req, res) => {
     const { outgoing } = await getCtx();

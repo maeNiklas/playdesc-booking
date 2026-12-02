@@ -57,7 +57,9 @@
         <button data-v2tab="newcontacts"><span class="sq c-green">NC</span>New Contacts</button>
         <button data-v2tab="watched"><span class="sq c-purple">W</span>Watched</button>
         <button data-v2tab="companies"><span class="sq c-teal">CM</span>Company match</button>
+        <button data-v2tab="prospects"><span class="sq c-red">PR</span>Prospects</button>
         <div class="nav-section">Configuration</div>
+        <button data-v2tab="context"><span class="sq c-indigo">CX</span>Context</button>
         <button data-v2tab="settings"><span class="sq c-ink">ST</span>Settings</button>
         <button data-v2tab="linkedin"><span class="sq c-blue">LI</span>LinkedIn Setup</button>
         <button data-v2tab="webhooks"><span class="sq c-orange">WH</span>Webhooks</button>
@@ -132,12 +134,72 @@
           </div>
         </section>
 
+        <section id="v2tab-prospects" class="v2tab" hidden>
+          <div class="page-head row-head">
+            <div>
+              <h1>Prospects</h1>
+              <p class="muted" id="pr-sub">People at matched companies, scored by AI for how relevant they are to contact – based on your Context, the company's signal and the person's role.</p>
+            </div>
+            <button id="pr-score" class="primary">Score new companies</button>
+          </div>
+          <div class="toolbar">
+            <select id="pr-min">
+              <option value="0">All people</option>
+              <option value="40">Score 40+</option>
+              <option value="60" selected>Score 60+</option>
+              <option value="80">Score 80+</option>
+            </select>
+            <input id="pr-search" type="search" placeholder="Search company or person…" autocomplete="off">
+          </div>
+          <div id="pr-notice" class="notice"></div>
+          <div id="pr-list"></div>
+        </section>
+
+        <section id="v2tab-context" class="v2tab" hidden>
+          <div class="page-head row-head">
+            <div>
+              <h1>Context</h1>
+              <p class="muted">Describe what you do – your offer, ideal customers, the problems you solve, proof points and tone of voice. The AI uses the active documents to pick relevant people and write messages.</p>
+            </div>
+            <div class="row" style="margin-top:0">
+              <label class="button-like"><input type="file" id="cx-upload" accept=".md,.markdown,.txt,text/markdown,text/plain" multiple hidden>Upload .md files</label>
+              <button id="cx-new" class="primary">+ New document</button>
+            </div>
+          </div>
+          <div id="cx-list" class="cx-list"></div>
+        </section>
+
         <section id="v2tab-settings" class="v2tab" hidden>
           <div class="page-head">
             <h1>Settings</h1>
             <p class="muted">Configuration for Version 2.</p>
           </div>
           <div class="settings-stack">
+            <div class="panel" id="ai-panel">
+              <h2>AI providers</h2>
+              <p class="small muted">Used to score prospects and write LinkedIn messages. <strong>Claude</strong> is used first; <strong>ChatGPT</strong> is used if no Claude key is set or a Claude request fails. Keys are stored encrypted and never shown again in full.</p>
+              <div class="ai-grid">
+                <div class="ai-box">
+                  <div class="ai-head"><strong>Claude</strong> <span class="chip neutral">1st choice</span> <span id="ai-claude-status"></span></div>
+                  <div class="muted small" id="ai-claude-model"></div>
+                  <input type="password" id="ai-claude-key" placeholder="sk-ant-…" autocomplete="off">
+                  <div class="row"><button type="button" class="primary small" data-ai-save="claude">Save key</button><button type="button" class="small" data-ai-test="claude">Test</button><button type="button" class="small danger" data-ai-remove="claude">Remove</button></div>
+                </div>
+                <div class="ai-box">
+                  <div class="ai-head"><strong>ChatGPT</strong> <span class="chip neutral">Fallback</span> <span id="ai-openai-status"></span></div>
+                  <label class="small" style="margin:4px 0">Model <input id="ai-openai-model" placeholder="gpt-5"></label>
+                  <input type="password" id="ai-openai-key" placeholder="sk-…" autocomplete="off">
+                  <div class="row"><button type="button" class="primary small" data-ai-save="chatgpt">Save</button><button type="button" class="small" data-ai-test="chatgpt">Test</button><button type="button" class="small danger" data-ai-remove="chatgpt">Remove</button></div>
+                </div>
+              </div>
+              <label class="small" style="max-width:360px">Language for generated text
+                <select id="ai-language">
+                  <option value="auto">Same as the Context documents</option>
+                  <option value="en">English</option>
+                  <option value="sv">Swedish</option>
+                </select>
+              </label>
+            </div>
             <div class="panel">
               <h2>Company match webhook</h2>
               <p class="small muted">Send a <code>POST</code> request with JSON to the URL below – e.g. from Zapier, Make, n8n or your CRM. The response contains the contacts right away.</p>

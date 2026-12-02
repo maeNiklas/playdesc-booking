@@ -8,6 +8,8 @@ const { createConnectionsService } = require('./connections');
 const { createOutgoingService } = require('./outgoing');
 const { createActivitiesService } = require('./activities');
 const { createCompaniesService } = require('./companies');
+const { createAiService } = require('./ai');
+const { createProspectsService } = require('./prospects');
 
 /** Parses APP_USERS, e.g. "Niklas:secret;Lisa:other". */
 function parseUsers(value) {
@@ -59,7 +61,7 @@ function createUnconfiguredClient(missing) {
     e.status = 503;
     throw e;
   };
-  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, getFeed: fail, searchPeopleFor: fail, searchCompanies: fail, getCompany: fail, getProfilePosts: fail, getProfileComments: fail, getProfileReactions: fail, searchPeople: fail, createWebhook: fail };
+  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, getFeed: fail, checkConnectionFor: fail, sendMessageFor: fail, inviteFor: fail, searchPeopleFor: fail, searchCompanies: fail, getCompany: fail, getProfilePosts: fail, getProfileComments: fail, getProfileReactions: fail, searchPeople: fail, createWebhook: fail };
 }
 
 function makeContextFactory(config) {
@@ -82,7 +84,9 @@ function makeContextFactory(config) {
           },
         });
         const companies = createCompaniesService({ db, linkup, listAccounts: () => connections.linkedinAccounts() });
-        return { db, linkup, outreach, connections, outgoing, activities, companies };
+        const ai = createAiService({ db, secret: config.sessionSecret, mock: config.mock });
+        const prospects = createProspectsService({ db, linkup, ai, listAccounts: () => connections.linkedinAccounts() });
+        return { db, linkup, outreach, connections, outgoing, activities, companies, ai, prospects };
       })();
       promise.catch(() => { promise = undefined; }); // retry on the next call if the connection failed
     }

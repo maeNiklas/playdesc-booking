@@ -68,6 +68,15 @@ Administratörer väljer efter inloggning mellan **Meeting booked** (version 1, 
   `company_name`, `domain` och/eller `linkedin_url`). Appen tar fram företagets LinkedIn-sida (verifierad mot
   domänen när det går) och söker förstagradskontakter som jobbar där för varje anslutet konto. Svaret
   innehåller kontakterna direkt, och allt sparas i appen. Adressen med nyckel finns på sidan.
+- **Context**: upload or write markdown documents about what you do (offer, ideal customers, tone of
+  voice). Active documents are given to the AI.
+- **Prospects**: people at matched companies grouped per company, scored 0–100 by AI against the
+  Context, the company's signal and the person's role. Per person you can generate a LinkedIn message
+  (if a connected account is already connected to them) or a connection request note (max 300
+  characters), edit it and send it from the chosen account.
+- **Settings → AI providers**: Claude (`claude-opus-5-5`) is used first, ChatGPT (model configurable) as
+  fallback. Keys are stored AES-256-GCM-encrypted with a key derived from `SESSION_SECRET` – if that
+  secret changes, the keys have to be entered again.
 - **LinkedIn Setup**: vilka konton som är kopplade till LinkupAPI.
 - **Webhooks**: nya kontakter skickas som signerad JSON till valfria adresser.
 
