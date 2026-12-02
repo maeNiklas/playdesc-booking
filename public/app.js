@@ -487,15 +487,16 @@ async function loadAiSettings() {
     $('#ai-claude-status').innerHTML = status(c.claude);
     $('#ai-openai-status').innerHTML = status(c.openai);
     $('#ai-claude-model').textContent = `Model: ${c.claude.model}`;
+    $('#ai-claude-workspace').value = c.claude.workspaceId || '';
     $('#ai-openai-model').value = c.openai.model || '';
     $('#ai-language').value = c.language;
   } catch (err) { toast(err.message, true); }
 }
 $$('[data-ai-save]').forEach((b) => b.addEventListener('click', async () => {
   const p = b.dataset.aiSave;
-  const body = p === 'claude' ? { anthropicKey: $('#ai-claude-key').value } : { openaiModel: $('#ai-openai-model').value };
+  const body = p === 'claude' ? { anthropicWorkspace: $('#ai-claude-workspace').value } : { openaiModel: $('#ai-openai-model').value };
   if (p === 'chatgpt' && $('#ai-openai-key').value.trim()) body.openaiKey = $('#ai-openai-key').value;
-  if (p === 'claude' && !body.anthropicKey.trim()) return toast('Paste the Claude API key first.', true);
+  if (p === 'claude' && $('#ai-claude-key').value.trim()) body.anthropicKey = $('#ai-claude-key').value;
   try { await api('/v2/ai', { method: 'PUT', body }); $('#ai-claude-key').value = ''; $('#ai-openai-key').value = ''; toast('Saved'); } catch (err) { toast(err.message, true); }
   loadAiSettings();
 }));
@@ -639,12 +640,17 @@ function renderProspects() {
   const notes = [];
   if (!d.contextDocs) notes.push('<div><span class="chip warn">No context</span> Add documents under <a href="#" data-goto="context">Context</a> so the AI knows what you do – scores and messages get much better.</div>');
   if (pr.progress) notes.push(`<div>${esc(pr.progress)}</div>`);
+  if (pr.aiError) notes.push(`<div><span class="chip bad">AI scoring failed</span> ${esc(pr.aiError)} <a href="#" data-goto="settings">Open Settings</a></div>`);
   $('#pr-notice').innerHTML = notes.join('');
   $$('#pr-notice [data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); switchV2Tab(a.dataset.goto); }));
   $('#pr-score').textContent = d.pending ? `Score ${d.pending} new ${d.pending === 1 ? 'company' : 'companies'}` : 'Score new companies';
   $('#pr-score').disabled = !d.pending || pr.scoring;
   if (!companies.length) {
-    $('#pr-list').innerHTML = `<div class="tl-empty">${d.companies.length || q ? 'No people match the filter.' : 'No matched companies with connections yet. Companies appear here when they come in via the Company match webhook and someone in your network works there.'}</div>`;
+    const t = d.totals || {};
+    const why = !t.received ? 'No companies have come in yet. Companies are sent to the Company match webhook (see Settings) or searched under Company match.'
+      : !t.with_people ? `${t.received} ${t.received === 1 ? 'company has' : 'companies have'} come in, but none of them has a first-degree connection of your LinkedIn accounts${t.failed ? ` (${t.failed} ${t.failed === 1 ? 'search' : 'searches'} failed – see Company match)` : ''}${t.searching ? ` · ${t.searching} still searching` : ''}.`
+      : 'No people match the filter – try "All people".';
+    $('#pr-list').innerHTML = `<div class="tl-empty">${d.companies.length || q ? 'No people match the filter – try "All people" or clear the search.' : esc(why)}</div>`;
     return;
   }
   const accounts = d.accounts || [];
@@ -737,7 +743,8 @@ async function scoreProspects({ auto = false } = {}) {
       pr.progress = `Scoring people with AI … ${pr.data?.pending ?? ''} ${pr.data?.pending === 1 ? 'company' : 'companies'} left`;
       renderProspects();
       const r = await api('/v2/prospects/score', { body: {} });
-      if (r.errors && r.errors.length) { if (!auto || !/No AI provider/.test(r.errors[0])) toast(r.errors[0], true); pr.data.aiReady = false; break; }
+      if (r.errors && r.errors.length) { pr.aiError = r.errors[0]; pr.data.aiReady = false; break; }
+      pr.aiError = null;
       await loadProspects();
       if (!r.remaining || !r.scored) break;
     }

@@ -84,3 +84,39 @@ test('clear errors when nothing works, and test mode without keys', async () => 
   const r = await mock.generateJSON({ system: 's', prompt: 'p', schema, mockResult: () => ({ text: 'fake' }) });
   assert.equal(r.provider, 'mock');
 });
+
+test('workspace ID is sent with Claude requests, and the workspace error is explained', async () => {
+  const db = await openDb();
+  const seen = [];
+  const Anthropic = require('@anthropic-ai/sdk').default || require('@anthropic-ai/sdk');
+  let fail = true;
+  const anthropicFactory = (apiKey, workspaceId) => ({ beta: { messages: { create: async () => {
+    seen.push(workspaceId);
+    if (fail) throw new Anthropic.BadRequestError(400, { type: 'error', error: { type: 'invalid_request_error', message: 'This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header' } }, 'This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header', new Headers());
+    return { stop_reason: 'end_turn', model: 'claude-opus-5-5', content: [{ type: 'text', text: '{"text":"ok"}' }] };
+  } } } });
+  const ai = createAiService({ db, secret: 's', anthropicFactory, log: () => {} });
+  await ai.saveConfig({ anthropicKey: 'sk-ant-x1234' });
+  await assert.rejects(ai.generateJSON({ system: 's', prompt: 'p', schema }), /isn't tied to a workspace\. Add the workspace ID under Settings/);
+  const t = await ai.test('claude');
+  assert.equal(t.ok, false);
+  assert.match(t.error, /isn't tied to a workspace/);
+  await assert.rejects(ai.saveConfig({ anthropicWorkspace: 'bad id!' }), /Invalid workspace ID/);
+  const pub = await ai.saveConfig({ anthropicWorkspace: 'wrkspc_01ABCdef' });
+  assert.equal(pub.claude.workspaceId, 'wrkspc_01ABCdef');
+  fail = false;
+  assert.equal((await ai.generateJSON({ system: 's', prompt: 'p', schema })).provider, 'claude');
+  assert.equal(seen.at(-1), 'wrkspc_01ABCdef');
+  assert.equal(seen[0], null);
+});
+
+test('an invalid workspace ID gets its own message', async () => {
+  const db = await openDb();
+  const Anthropic = require('@anthropic-ai/sdk').default || require('@anthropic-ai/sdk');
+  const anthropicFactory = () => ({ beta: { messages: { create: async () => {
+    throw new Anthropic.BadRequestError(400, { type: 'error', error: { type: 'invalid_request_error', message: 'anthropic-workspace-id header must be a valid workspace ID.' } }, 'anthropic-workspace-id header must be a valid workspace ID.', new Headers());
+  } } } });
+  const ai = createAiService({ db, secret: 's', anthropicFactory, log: () => {} });
+  await ai.saveConfig({ anthropicKey: 'sk-ant-x1234', anthropicWorkspace: 'wrkspc_wrong' });
+  assert.match((await ai.test('claude')).error, /workspace ID isn't valid/);
+});

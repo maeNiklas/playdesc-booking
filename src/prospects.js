@@ -216,7 +216,14 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
       });
     }
     companies.sort((a, b) => b.top_score - a.top_score);
-    return { companies, pending: (await unscoredIds()).length, contextDocs: (await db.get('SELECT COUNT(*)::int AS n FROM context_docs WHERE enabled')).n };
+    // Totals that explain an empty page: how many companies came in and how many have connections.
+    const totals = await db.get(`SELECT COUNT(*)::int AS received,
+        COUNT(*) FILTER (WHERE status = 'done')::int AS searched,
+        COUNT(*) FILTER (WHERE status = 'error')::int AS failed,
+        COUNT(*) FILTER (WHERE status IN ('pending', 'processing'))::int AS searching,
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM company_lookup_matches m WHERE m.lookup_id = company_lookups.id))::int AS with_people
+      FROM company_lookups`);
+    return { companies, totals, pending: (await unscoredIds()).length, contextDocs: (await db.get('SELECT COUNT(*)::int AS n FROM context_docs WHERE enabled')).n };
   }
 
   // ---------- Generate & send ----------

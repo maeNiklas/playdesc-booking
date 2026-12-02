@@ -341,7 +341,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.put('/api/v2/ai', requireAdmin, wrap(async (req, res) => {
     const { ai } = await getCtx();
     const b = req.body || {};
-    res.json(await ai.saveConfig({ anthropicKey: b.anthropicKey, openaiKey: b.openaiKey, openaiModel: b.openaiModel, language: b.language }));
+    res.json(await ai.saveConfig({ anthropicKey: b.anthropicKey, anthropicWorkspace: b.anthropicWorkspace, openaiKey: b.openaiKey, openaiModel: b.openaiModel, language: b.language }));
   }));
   app.post('/api/v2/ai/test', requireAdmin, wrap(async (req, res) => {
     const { ai } = await getCtx();

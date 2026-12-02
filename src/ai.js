@@ -35,7 +35,28 @@ const mask = (k) => (k ? `${k.slice(0, 7)}…${k.slice(-4)}` : null);
 
 function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock = false, log = console.log }) {
   const box = createSecretBox(secret);
-  const makeAnthropic = anthropicFactory || ((apiKey) => new Anthropic({ apiKey, maxRetries: 1, timeout: 50000 }));
+  // Keys that aren't scoped to a workspace need the anthropic-workspace-id header.
+  const makeAnthropic = anthropicFactory || ((apiKey, workspaceId) => new Anthropic({
+    apiKey, maxRetries: 1, timeout: 50000,
+    ...(workspaceId ? { defaultHeaders: { 'anthropic-workspace-id': workspaceId } } : {}),
+  }));
+
+  /** Turns Claude errors into a short, actionable message. */
+  function claudeError(err) {
+    const text = String(err && err.message || err);
+    if (/must be a valid workspace ID/i.test(text)) {
+      return "Claude: the workspace ID isn't valid. Copy it from the Claude Console (Settings → Workspaces) – it starts with wrkspc_.";
+    }
+    if (/not scoped to a workspace|must include the anthropic-workspace-id/i.test(text)) {
+      return "Claude: your API key isn't tied to a workspace. Add the workspace ID under Settings → AI providers, or create a key inside a workspace in the Claude Console.";
+    }
+    if (/workspace/i.test(text) && err instanceof Anthropic.APIError && err.status === 404) return 'Claude: the workspace ID was not found for this API key.';
+    if (err instanceof Anthropic.AuthenticationError) return 'Claude: the API key was rejected.';
+    if (err instanceof Anthropic.PermissionDeniedError) return 'Claude: the API key does not have access to this model or workspace.';
+    if (err instanceof Anthropic.RateLimitError) return 'Claude: rate limited – try again in a minute.';
+    if (err instanceof Anthropic.APIError) return `Claude: ${err.error?.error?.message || text}`;
+    return `Claude: ${text}`;
+  }
 
   async function getSetting(key) { return (await db.get('SELECT value FROM settings WHERE key = $1', [key]))?.value ?? null; }
   async function setSetting(key, value) {
@@ -48,6 +69,7 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
     const openaiKey = box.open(await getSetting('ai_openai_key'));
     return {
       anthropicKey, openaiKey,
+      anthropicWorkspace: (await getSetting('ai_anthropic_workspace')) || null,
       openaiModel: (await getSetting('ai_openai_model')) || DEFAULT_OPENAI_MODEL,
       language: (await getSetting('ai_language')) || 'auto',
     };
@@ -59,14 +81,19 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
     const sealedA = await getSetting('ai_anthropic_key');
     const sealedO = await getSetting('ai_openai_key');
     return {
-      claude: { configured: !!c.anthropicKey, masked: mask(c.anthropicKey), unreadable: !!sealedA && !c.anthropicKey, model: CLAUDE_MODEL },
+      claude: { configured: !!c.anthropicKey, masked: mask(c.anthropicKey), unreadable: !!sealedA && !c.anthropicKey, model: CLAUDE_MODEL, workspaceId: c.anthropicWorkspace },
       openai: { configured: !!c.openaiKey, masked: mask(c.openaiKey), unreadable: !!sealedO && !c.openaiKey, model: c.openaiModel },
       language: c.language,
       mock: mock && !c.anthropicKey && !c.openaiKey,
     };
   }
 
-  async function saveConfig({ anthropicKey, openaiKey, openaiModel, language }) {
+  async function saveConfig({ anthropicKey, anthropicWorkspace, openaiKey, openaiModel, language }) {
+    if (anthropicWorkspace !== undefined) {
+      const w = String(anthropicWorkspace || '').trim();
+      if (w && !/^[A-Za-z0-9_-]{4,100}$/.test(w)) throw httpError(400, 'Invalid workspace ID (it looks like wrkspc_…).');
+      await setSetting('ai_anthropic_workspace', w || null);
+    }
     if (anthropicKey !== undefined) {
       const k = String(anthropicKey || '').trim();
       if (k && !/^sk-ant-/.test(k)) throw httpError(400, 'A Claude API key starts with sk-ant-.');
@@ -89,8 +116,8 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
     return publicConfig();
   }
 
-  async function callClaude(apiKey, { system, prompt, schema }) {
-    const client = makeAnthropic(apiKey);
+  async function callClaude(apiKey, { system, prompt, schema }, workspaceId) {
+    const client = makeAnthropic(apiKey, workspaceId);
     const response = await client.beta.messages.create({
       model: CLAUDE_MODEL,
       max_tokens: 16000,
@@ -134,10 +161,8 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
     }
     const errors = [];
     if (c.anthropicKey) {
-      try { return await callClaude(c.anthropicKey, { system, prompt, schema }); } catch (err) {
-        const msg = err instanceof Anthropic.AuthenticationError ? 'Claude: the API key was rejected.'
-          : err instanceof Anthropic.RateLimitError ? 'Claude: rate limited.'
-          : `Claude: ${err.message}`;
+      try { return await callClaude(c.anthropicKey, { system, prompt, schema }, c.anthropicWorkspace); } catch (err) {
+        const msg = claudeError(err);
         errors.push(msg);
         log(`AI: ${msg}${c.openaiKey ? ' – falling back to ChatGPT' : ''}`);
       }
@@ -156,14 +181,14 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
     try {
       if (provider === 'claude') {
         if (!c.anthropicKey) throw new Error('No Claude API key saved.');
-        const r = await callClaude(c.anthropicKey, args);
+        const r = await callClaude(c.anthropicKey, args, c.anthropicWorkspace);
         return { ok: true, model: r.model };
       }
       if (!c.openaiKey) throw new Error('No ChatGPT API key saved.');
       const r = await callOpenAI(c.openaiKey, c.openaiModel, args);
       return { ok: true, model: r.model };
     } catch (err) {
-      const msg = err instanceof Anthropic.AuthenticationError ? 'The API key was rejected.' : err.message;
+      const msg = provider === 'claude' ? claudeError(err).replace(/^Claude: /, '') : err.message;
       return { ok: false, error: msg };
     }
   }

@@ -183,7 +183,9 @@
                   <div class="ai-head"><strong>Claude</strong> <span class="chip neutral">1st choice</span> <span id="ai-claude-status"></span></div>
                   <div class="muted small" id="ai-claude-model"></div>
                   <input type="password" id="ai-claude-key" placeholder="sk-ant-…" autocomplete="off">
-                  <div class="row"><button type="button" class="primary small" data-ai-save="claude">Save key</button><button type="button" class="small" data-ai-test="claude">Test</button><button type="button" class="small danger" data-ai-remove="claude">Remove</button></div>
+                  <label class="small" style="margin:6px 0 0">Workspace ID <span class="muted">– only needed if the key isn't scoped to a workspace</span>
+                    <input id="ai-claude-workspace" placeholder="wrkspc_…" autocomplete="off"></label>
+                  <div class="row"><button type="button" class="primary small" data-ai-save="claude">Save</button><button type="button" class="small" data-ai-test="claude">Test</button><button type="button" class="small danger" data-ai-remove="claude">Remove</button></div>
                 </div>
                 <div class="ai-box">
                   <div class="ai-head"><strong>ChatGPT</strong> <span class="chip neutral">Fallback</span> <span id="ai-openai-status"></span></div>
