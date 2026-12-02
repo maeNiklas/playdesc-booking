@@ -70,9 +70,11 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
     mock: false,
     accountId,
     /** Connections for any linked account, most recently added first. 1 credit per 50. */
-    async listConnections(forAccountId, { count = 100, offset = 0 } = {}) {
-      const data = await call('network', null, null, { account_id: forAccountId, action: 'list_connections', params: { count, offset } });
-      return { connections: data.connections || [], hasMore: !!data.pagination?.has_more, total: data.total_available_results ?? null };
+    async listConnections(forAccountId, { count = 100, offset = 0, useCache = false } = {}) {
+      const params = useCache ? { count, offset, use_cache: true } : { count, offset };
+      const data = await call('network', null, null, { account_id: forAccountId, action: 'list_connections', params });
+      return { connections: data.connections || [], hasMore: !!data.pagination?.has_more, total: data.total_available_results ?? null,
+        cacheSynced: data.cache_synced ?? null };
     },
     /** People search with any account and filters (e.g. network: 'F', company_url). 1 credit per 10 results. */
     async searchPeopleFor(forAccountId, params) {
@@ -217,7 +219,11 @@ function createMockClient({ log = console.log } = {}) {
     },
     accountId: 'mock-account',
     // Test mode: every fetch after the first adds a new made-up connection at the top.
-    async listConnections(forAccountId, { count = 100, offset = 0 } = {}) {
+    async listConnections(forAccountId, { count = 100, offset = 0, useCache = false } = {}) {
+      if (useCache) {
+        const all = [...(mockConnections[forAccountId] || []), ...Array.from({ length: 30 }, (_, i) => ({ name: `Old contact ${i + 1}`, job_title: 'Long-time connection', profile_url: `https://www.linkedin.com/in/${forAccountId}-old-${i + 1}/` }))];
+        return { connections: all.slice(offset, offset + count), hasMore: offset + count < all.length, total: all.length, cacheSynced: true };
+      }
       mockConnections[forAccountId] ||= Array.from({ length: 5 }, (_, i) => ({
         name: `Existing contact ${i + 1}`, job_title: 'Existing connection', profile_url: `https://www.linkedin.com/in/${forAccountId}-existing-${i + 1}/`,
       }));

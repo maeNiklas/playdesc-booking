@@ -9,6 +9,8 @@ const { normalizeLinkedinUrl } = require('./csv');
 const PAGE_SIZE = 100; // 2 credits per page
 const MAX_PAGES = 5; // at most 500 new connections per account and sync
 const MIN_SYNC_INTERVAL_MS = 10 * 60 * 1000; // automatic sync at most every 10 minutes
+const FULL_PAGE_SIZE = 1000; // LinkupAPI's cached connection list: max 1000 per call, 0 credits
+const FULL_SYNC_INTERVAL_MS = 24 * 3600 * 1000;
 
 function createConnectionsService({ db, linkup, onNewContacts = async () => {}, log = console.log }) {
   // Notify e.g. outgoing webhooks about new contacts. Errors here must never stop the sync.
@@ -67,6 +69,63 @@ function createConnectionsService({ db, linkup, onNewContacts = async () => {}, 
     }
   }
 
+  /**
+   * Stores the account's whole network (not just the newest connections) so we know who is connected
+   * to whom. Uses LinkupAPI's cached copy (free). Saved as baseline, so nothing shows up as "new".
+   * Resumes where it stopped if the time budget runs out.
+   */
+  async function fullSyncAccount(account, { timeBudgetMs = 40000 } = {}) {
+    const started = Date.now();
+    const state = await db.get('SELECT full_sync_offset FROM linkedin_sync WHERE account_id = $1', [account.id]);
+    let offset = state?.full_sync_offset || 0;
+    let stored = 0, total = null, done = false;
+    try {
+      do { // at least one page per call
+        const r = await linkup.listConnections(account.id, { count: FULL_PAGE_SIZE, offset, useCache: true });
+        if (r.cacheSynced === false) throw new Error('LinkupAPI has no cached copy of this network yet');
+        total = r.total ?? total;
+        const rows = r.connections.map((c) => ({ ...c, url: keyOf(c) })).filter((c) => c.url);
+        if (rows.length) {
+          stored += await db.run(
+            `INSERT INTO linkedin_connections (account_id, account_name, profile_url, name, job_title, profile_picture, member_urn, baseline, source)
+             SELECT $1, $2, u, n, j, pic, urn, true, 'full' FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) AS t(u, n, j, pic, urn)
+             ON CONFLICT (account_id, profile_url) DO NOTHING`,
+            [account.id, account.name || '', rows.map((c) => c.url), rows.map((c) => c.name || ''), rows.map((c) => c.job_title || ''),
+              rows.map((c) => c.profile_picture || ''), rows.map((c) => c.member_urn || null)]);
+        }
+        offset += r.connections.length;
+        if (!r.hasMore || !r.connections.length) { done = true; break; }
+      } while (Date.now() - started < timeBudgetMs);
+      await db.run(
+        `INSERT INTO linkedin_sync (account_id, account_name, full_synced_at, full_sync_offset, full_sync_total, full_sync_error) VALUES ($1, $2, $3, $4, $5, NULL)
+         ON CONFLICT (account_id) DO UPDATE SET account_name = EXCLUDED.account_name, full_synced_at = COALESCE(EXCLUDED.full_synced_at, linkedin_sync.full_synced_at),
+           full_sync_offset = EXCLUDED.full_sync_offset, full_sync_total = EXCLUDED.full_sync_total, full_sync_error = NULL`,
+        [account.id, account.name || '', done ? new Date() : null, done ? null : offset, total]);
+      return { accountId: account.id, name: account.name, stored, total, done };
+    } catch (err) {
+      await db.run(
+        `INSERT INTO linkedin_sync (account_id, account_name, full_sync_error) VALUES ($1, $2, $3)
+         ON CONFLICT (account_id) DO UPDATE SET full_sync_error = EXCLUDED.full_sync_error`, [account.id, account.name || '', String(err.message || err)]);
+      log(`Could not fetch the whole network for ${account.name || account.id}: ${err.message}`);
+      return { accountId: account.id, name: account.name, stored, total, done: false, error: err.message };
+    }
+  }
+
+  /** Full network sync for accounts never fully synced, unfinished, or not refreshed in a day. */
+  async function fullSyncAll({ force = false, timeBudgetMs = 40000 } = {}) {
+    const started = Date.now();
+    const results = [];
+    for (const a of await linkedinAccounts()) {
+      const st = await db.get('SELECT full_synced_at, full_sync_offset FROM linkedin_sync WHERE account_id = $1', [a.id]);
+      const fresh = st?.full_synced_at && !st.full_sync_offset && Date.now() - new Date(st.full_synced_at).getTime() < FULL_SYNC_INTERVAL_MS;
+      if (fresh && !force) continue;
+      const left = timeBudgetMs - (Date.now() - started);
+      if (results.length && left < 3000) { results.push({ accountId: a.id, name: a.name, done: false, skipped: true }); continue; }
+      results.push(await fullSyncAccount(a, { timeBudgetMs: left }));
+    }
+    return { results, done: results.every((r) => r.done) };
+  }
+
   /** All connected LinkedIn accounts in LinkupAPI. */
   async function linkedinAccounts() {
     const { items } = await linkup.listAccounts();
@@ -117,7 +176,7 @@ function createConnectionsService({ db, linkup, onNewContacts = async () => {}, 
     return { items, accounts: syncs };
   }
 
-  return { syncAccount, syncAll, recordAccepted, timeline, linkedinAccounts };
+  return { syncAccount, syncAll, fullSyncAccount, fullSyncAll, recordAccepted, timeline, linkedinAccounts };
 }
 
 module.exports = { createConnectionsService };

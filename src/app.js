@@ -45,6 +45,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const ctx = await getCtx();
     if (ctx.connections) {
       try { r.newContacts = await ctx.connections.syncAll(); } catch (err) { r.newContactsError = err.message; }
+      try { r.network = await ctx.connections.fullSyncAll({ timeBudgetMs: 15000 }); } catch (err) { r.networkError = err.message; }
     }
     if (ctx.activities && ctx.connections) {
       try {
@@ -228,6 +229,11 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ items, accounts, watchedCount: watch.watched.length, autoWatch: watch.autoWatch });
   }));
 
+  // Store each account's whole network (free, from LinkupAPI's cache) so "connected" is right everywhere.
+  app.post('/api/v2/linkedin/network-sync', requireAdmin, wrap(async (req, res) => {
+    const { connections } = await getCtx();
+    res.json(await connections.fullSyncAll({ force: !!(req.body && req.body.force), timeBudgetMs: 40000 }));
+  }));
   app.post('/api/v2/new-contacts/sync', requireAdmin, wrap(async (req, res) => {
     const { connections, outgoing } = await getCtx();
     const ifStale = !!(req.body && req.body.ifStale);

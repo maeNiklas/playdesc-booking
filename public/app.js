@@ -616,7 +616,20 @@ $('#cx-upload').addEventListener('change', async (e) => {
 const pr = { data: null, scoring: false, open: {} };
 const prPending = (d) => (d.pending || 0) + (d.activity?.pending || 0);
 const scoreClass = (s) => (s == null ? 's-none' : s >= 75 ? 's-high' : s >= 50 ? 's-mid' : 's-low');
+async function syncNetwork() {
+  if (pr.networkSyncing) return;
+  pr.networkSyncing = true;
+  try {
+    for (let i = 0; i < 6; i++) {
+      const r = await api('/v2/linkedin/network-sync', { body: {} });
+      if (r.results && r.results.some((x) => x.stored)) await loadProspects();
+      if (r.done) break;
+    }
+  } catch { /* the page still works with what is stored */ }
+  pr.networkSyncing = false;
+}
 async function openProspects() {
+  syncNetwork();
   await loadProspects();
   if (pr.data && prPending(pr.data) && pr.data.aiReady !== false) scoreProspects({ auto: true });
 }

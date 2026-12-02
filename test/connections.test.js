@@ -97,3 +97,22 @@ test('the client fetches connections for any account', async () => {
   assert.equal(r.hasMore, true);
   assert.equal(r.total, 900);
 });
+
+test('the whole network is stored from the cache (as baseline), resuming across calls', async () => {
+  const db = await openDb();
+  const big = Array.from({ length: 2500 }, (_, i) => person(`p${i}`));
+  const linkup = fakeLinkup({ a1: big });
+  const svc = createConnectionsService({ db, linkup, log: () => {} });
+  await svc.syncAll(); // first ordinary sync: only the newest 100
+  assert.equal((await db.get('SELECT COUNT(*)::int AS n FROM linkedin_connections')).n, 100);
+
+  let r = await svc.fullSyncAll({ timeBudgetMs: 0 }); // budget ends after one page
+  assert.equal(r.done, false);
+  r = await svc.fullSyncAll({ timeBudgetMs: 0 });
+  r = await svc.fullSyncAll({ timeBudgetMs: 0 });
+  assert.equal(r.done, true);
+  assert.equal((await db.get('SELECT COUNT(*)::int AS n FROM linkedin_connections')).n, 2500);
+  assert.equal((await svc.timeline()).items.length, 0, 'the old network never shows up as new contacts');
+  assert.deepEqual((await svc.fullSyncAll()).results, [], 'not repeated within a day');
+  assert.ok(linkup.calls.some(([, off]) => off === 2000));
+});

@@ -106,6 +106,16 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
       const p = people.get(key);
       if (!p.accounts.some((a) => a.id === m.account_id)) p.accounts.push({ id: m.account_id, name: m.account_name || m.account_id });
     }
+    // Other accounts may also be connected to the same people (from the stored networks).
+    const urls = [...people.values()].map((p) => p.profile_url).filter(Boolean);
+    if (urls.length) {
+      const rows = await db.all('SELECT DISTINCT profile_url, account_id, account_name FROM linkedin_connections WHERE profile_url = ANY($1::text[])', [urls]);
+      for (const p of people.values()) {
+        for (const r of rows.filter((x) => x.profile_url === p.profile_url)) {
+          if (!p.accounts.some((a) => a.id === r.account_id)) p.accounts.push({ id: r.account_id, name: r.account_name || r.account_id });
+        }
+      }
+    }
     return { lookup: l, signals, people: [...people.values()] };
   }
 

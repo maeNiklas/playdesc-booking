@@ -88,6 +88,10 @@ const SCHEMA = `
 
   ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS feed_synced_at TIMESTAMPTZ;
   ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS feed_error TEXT;
+  ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS full_synced_at TIMESTAMPTZ;
+  ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS full_sync_offset INTEGER;
+  ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS full_sync_total INTEGER;
+  ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS full_sync_error TEXT;
 
   -- Version 2: contacts' activities (feed and watched contacts)
   CREATE TABLE IF NOT EXISTS linkedin_activities (
