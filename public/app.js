@@ -614,7 +614,7 @@ $('#cx-upload').addEventListener('change', async (e) => {
 
 // ---------------- Version 2: Prospects ----------------
 const pr = { data: null, scoring: false, open: {} };
-const prPending = (d) => (d.pending || 0) + (d.activity?.pending || 0);
+const prPending = (d) => (d.pending || 0) + (d.activity?.pending || 0) + (d.viewers?.pending || 0);
 const scoreClass = (s) => (s == null ? 's-none' : s >= 75 ? 's-high' : s >= 50 ? 's-mid' : 's-low');
 async function syncNetwork() {
   if (pr.networkSyncing) return;
@@ -628,8 +628,18 @@ async function syncNetwork() {
   } catch { /* the page still works with what is stored */ }
   pr.networkSyncing = false;
 }
+async function syncViewers() {
+  try {
+    const r = await api('/v2/prospects/viewers/sync', { body: {} });
+    if ((r.results || []).some((x) => x.added)) {
+      await loadProspects();
+      if (pr.data && prPending(pr.data) && pr.data.aiReady !== false) scoreProspects({ auto: true });
+    }
+  } catch { /* shown on next load */ }
+}
 async function openProspects() {
   syncNetwork();
+  syncViewers();
   await loadProspects();
   if (pr.data && prPending(pr.data) && pr.data.aiReady !== false) scoreProspects({ auto: true });
 }
@@ -652,8 +662,11 @@ function renderProspects() {
   const act = d.activity || { people: [], watched: 0, pending: 0 };
   const actPeople = act.people.filter((p) => !q || `${p.name} ${p.headline} ${p.activities.map((a) => `${a.text || ''} ${a.post_text || ''}`).join(' ')}`.toLowerCase().includes(q));
   const people = companies.reduce((n, c) => n + c.people.length, 0);
-  const waiting = [d.pending ? `${d.pending} ${d.pending === 1 ? 'company' : 'companies'}` : '', act.pending ? `${act.pending} ${act.pending === 1 ? 'activity' : 'activities'}` : ''].filter(Boolean).join(' and ');
-  $('#pr-sub').textContent = `${actPeople.length} watched ${actPeople.length === 1 ? 'contact' : 'contacts'} with matching activity · ${people} ${people === 1 ? 'person' : 'people'} at ${companies.length} ${companies.length === 1 ? 'company' : 'companies'}${waiting ? ` · ${waiting} not scored yet` : ''}`;
+  const vw = d.viewers || { people: [], total: 0, pending: 0 };
+  const vwPeople = vw.people.filter((p) => !q || `${p.name} ${p.headline} ${p.current_company || ''}`.toLowerCase().includes(q));
+  const waiting = [d.pending ? `${d.pending} ${d.pending === 1 ? 'company' : 'companies'}` : '', act.pending ? `${act.pending} ${act.pending === 1 ? 'activity' : 'activities'}` : '',
+    vw.pending ? `${vw.pending} profile ${vw.pending === 1 ? 'viewer' : 'viewers'}` : ''].filter(Boolean).join(', ');
+  $('#pr-sub').textContent = `${actPeople.length} watched ${actPeople.length === 1 ? 'contact' : 'contacts'} with matching activity · ${vwPeople.length} profile ${vwPeople.length === 1 ? 'viewer' : 'viewers'} · ${people} ${people === 1 ? 'person' : 'people'} at ${companies.length} ${companies.length === 1 ? 'company' : 'companies'}${waiting ? ` · ${waiting} not scored yet` : ''}`;
   const notes = [];
   if (!d.contextDocs) notes.push('<div><span class="chip warn">No context</span> Add documents under <a href="#" data-goto="context">Context</a> so the AI knows what you do – scores and messages get much better.</div>');
   if (pr.progress) notes.push(`<div>${esc(pr.progress)}</div>`);
@@ -669,7 +682,14 @@ function renderProspects() {
     : act.people.length ? 'No activity matches the search.'
     : act.level <= 1 ? `None of your ${act.watched} watched ${act.watched === 1 ? 'contact has' : 'contacts have'} any activity in the last 45 days. New activity is fetched daily.`
     : `None of your ${act.watched} watched ${act.watched === 1 ? 'contact has' : 'contacts have'} done anything that matches your Context at level ${act.level} in the last 45 days. Lower the match level to see more.`;
-  const actHtml = `<h3 class="pr-section">Activity from watched contacts</h3>${levelControl(act.level || 6)}${actPeople.length ? actPeople.map((p) => activityCard(p, accounts)).join('') : `<div class="tl-empty">${actEmpty}</div>`}`;
+  const vwEmpty = !vw.total ? 'Nobody has viewed your profiles yet (or LinkedIn hides who they are). New viewers are fetched when you open this page and daily.'
+    : vw.people.length ? 'No profile viewers match the search.'
+    : vw.pending ? `${vw.pending} profile ${vw.pending === 1 ? 'viewer is' : 'viewers are'} waiting to be scored by AI.`
+    : 'No profile viewers reach this score – try "All people".';
+  const vwHtml = `<h3 class="pr-section">Viewed your profile</h3>${vwPeople.length
+    ? `<div class="pr-company">${vwPeople.map((p) => viewerRow(p, accounts)).join('')}</div>`
+    : `<div class="tl-empty">${esc(vwEmpty)}</div>`}`;
+  const actHtml = `<h3 class="pr-section">Activity from watched contacts</h3>${levelControl(act.level || 6)}${actPeople.length ? actPeople.map((p) => activityCard(p, accounts)).join('') : `<div class="tl-empty">${actEmpty}</div>`}` + vwHtml;
   if (!companies.length) {
     const t = d.totals || {};
     const why = !t.received ? 'No companies have come in yet. Companies are sent to the Company match webhook (see Settings) or searched under Company match.'
@@ -714,6 +734,27 @@ function personRow(c, p, accounts) {
       <div class="pr-meta">${p.accounts.map((a) => `<span class="chip info">Connected to ${esc(a.name)}</span>`).join('')}</div>
       ${p.draft ? draft : `<div class="pr-actions">${senderSelect}<button class="small ${p.sent ? '' : 'primary'}" data-pr-gen="${esc(key)}">${isConnected ? 'Generate message' : 'Generate connection request'}</button></div>`}
       ${sent}
+    </div>
+  </div>`;
+}
+function viewerRow(p, accounts) {
+  const connectedIds = new Set(p.accounts.map((a) => a.id));
+  const key = `vw|${p.id}`;
+  const chosen = pr.open[key] || (p.draft && p.draft.sender_account_id) || p.accounts[0]?.id || p.viewed_account.id || accounts[0]?.id;
+  const isConnected = connectedIds.has(chosen);
+  const senderSelect = accounts.length > 1 ? `<select data-pr-sender="${esc(key)}" title="Send from">${accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === chosen ? 'selected' : ''}>From ${esc(a.name)}${connectedIds.has(a.id) ? ' (connected)' : ''}</option>`).join('')}</select>` : '';
+  const role = [p.current_title, p.current_company].filter(Boolean).join(' at ');
+  return `<div class="pr-person">
+    <div class="pr-score ${scoreClass(p.score)}" title="${p.score == null ? 'Not scored by AI yet' : 'How relevant this person is to your Context (0-100)'}">${p.score == null ? '–' : p.score}</div>
+    <div>
+      <div class="pr-name">${tlLink(p.profile_url, esc(p.name || 'Unknown'))}</div>
+      <div class="pr-title">${esc(p.headline || role || '')}${p.location ? ` · <span class="muted">${esc(p.location)}</span>` : ''}</div>
+      ${role && p.headline && !p.headline.includes(p.current_company || '¤') ? `<div class="small muted">${esc(role)}</div>` : ''}
+      ${p.reason ? `<div class="pr-reason">${esc(p.reason)}${p.angle ? ` <span class="angle">Angle: ${esc(p.angle)}</span>` : ''}</div>` : ''}
+      <div class="pr-meta"><span class="chip">👀 Viewed ${esc(p.viewed_account.name)}'s profile · ${fmtDateTime(p.first_seen_at)}</span>${p.accounts.map((a) => `<span class="chip info">Connected to ${esc(a.name)}</span>`).join('')}</div>
+      ${p.draft ? draftHtml(p.draft, `data-vw-gen="${p.id}" data-vw-key="${esc(key)}"`)
+        : `<div class="pr-actions">${senderSelect}<button class="small ${p.sent ? '' : 'primary'}" data-vw-gen="${p.id}" data-vw-key="${esc(key)}">${isConnected ? 'Generate message' : 'Generate connection request'}</button><button class="small ghost" data-vw-dismiss="${p.id}">Not relevant</button></div>`}
+      ${sentHtml(p.sent)}
     </div>
   </div>`;
 }
@@ -819,6 +860,19 @@ function bindProspectEvents() {
       loadProspects();
     });
   }
+  $$('[data-vw-gen]').forEach((b) => b.addEventListener('click', async () => {
+    const sel = $(`[data-pr-sender="${CSS.escape(b.dataset.vwKey)}"]`);
+    b.disabled = true; b.textContent = 'Writing…';
+    try {
+      await api('/v2/prospects/viewers/generate', { body: { viewerId: Number(b.dataset.vwGen), senderAccountId: sel ? sel.value : (pr.open[b.dataset.vwKey] || null) } });
+    } catch (err) { toast(err.message, true); }
+    loadProspects();
+  }));
+  $$('[data-vw-dismiss]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await api(`/v2/prospects/viewers/${b.dataset.vwDismiss}/dismiss`, { body: {} }); } catch (err) { toast(err.message, true); }
+    loadProspects();
+  }));
   $$('[data-pa-dismiss]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
     try { await api(`/v2/prospects/activity/${b.dataset.paDismiss}/dismiss`, { body: {} }); } catch (err) { toast(err.message, true); }

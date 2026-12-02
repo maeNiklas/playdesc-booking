@@ -10,6 +10,7 @@ const { createActivitiesService } = require('./activities');
 const { createCompaniesService } = require('./companies');
 const { createAiService } = require('./ai');
 const { createProspectsService } = require('./prospects');
+const { createViewersService } = require('./viewers');
 
 /** Parses APP_USERS, e.g. "Niklas:secret;Lisa:other". */
 function parseUsers(value) {
@@ -86,7 +87,8 @@ function makeContextFactory(config) {
         const companies = createCompaniesService({ db, linkup, listAccounts: () => connections.linkedinAccounts() });
         const ai = createAiService({ db, secret: config.sessionSecret, mock: config.mock });
         const prospects = createProspectsService({ db, linkup, ai, listAccounts: () => connections.linkedinAccounts() });
-        return { db, linkup, outreach, connections, outgoing, activities, companies, ai, prospects };
+        const viewers = createViewersService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
+        return { db, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers };
       })();
       promise.catch(() => { promise = undefined; }); // retry on the next call if the connection failed
     }

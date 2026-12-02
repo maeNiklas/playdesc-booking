@@ -254,6 +254,38 @@ const SCHEMA = `
   ALTER TABLE prospect_messages ADD COLUMN IF NOT EXISTS activity_id INTEGER REFERENCES linkedin_activities(id) ON DELETE SET NULL;
   CREATE INDEX IF NOT EXISTS prospect_messages_person ON prospect_messages (person_key) WHERE lookup_id IS NULL;
 
+  -- Version 2: people who viewed the connected accounts' profiles (prospects, scored against the Context)
+  CREATE TABLE IF NOT EXISTS profile_viewers (
+    id SERIAL PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    account_name TEXT NOT NULL DEFAULT '',
+    viewer_url TEXT NOT NULL,
+    public_url TEXT,
+    name TEXT NOT NULL DEFAULT '',
+    headline TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    picture TEXT NOT NULL DEFAULT '',
+    current_title TEXT,
+    current_company TEXT,
+    industry TEXT NOT NULL DEFAULT '',
+    experience TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    relationship TEXT NOT NULL DEFAULT '',
+    enriched_at TIMESTAMPTZ,
+    enrich_error TEXT,
+    score INTEGER,
+    reason TEXT,
+    angle TEXT,
+    provider TEXT,
+    model TEXT,
+    scored_at TIMESTAMPTZ,
+    dismissed BOOLEAN NOT NULL DEFAULT false,
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (account_id, viewer_url)
+  );
+  ALTER TABLE prospect_messages ADD COLUMN IF NOT EXISTS viewer_id INTEGER REFERENCES profile_viewers(id) ON DELETE SET NULL;
+
   -- Version 2: outgoing webhooks for new contacts
   CREATE TABLE IF NOT EXISTS outgoing_webhooks (
     id SERIAL PRIMARY KEY,

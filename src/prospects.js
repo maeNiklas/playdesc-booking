@@ -526,4 +526,4 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
     scoreActivities, activityList, dismissActivity, getActivityLevel, setActivityLevel, generateForActivity, pendingActivityCount };
 }
 
-module.exports = { createProspectsService, fitInviteNote, personKey, INVITE_NOTE_MAX };
+module.exports = { createProspectsService, fitInviteNote, personKey, languageInstruction, SCORE_SCHEMA, TEXT_SCHEMA, INVITE_NOTE_MAX, MESSAGE_MAX };

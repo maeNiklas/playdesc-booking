@@ -105,6 +105,15 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
       const data = await call('profiles', null, null, { account_id: forAccountId, action: 'get_comments', params: { profile_url: profileUrl, count } });
       return data.comments || [];
     },
+    /** Who viewed the account's profile (name + profile link only). */
+    async getViewers(forAccountId, { count = 50, offset = 0 } = {}) {
+      const data = await call('profiles', null, null, { account_id: forAccountId, action: 'get_viewers', params: { count, offset } });
+      return data.viewers || [];
+    },
+    /** A person's full profile (headline, experience, relationship to the account …). */
+    async getProfile(forAccountId, profileUrl) {
+      return call('profiles', null, null, { account_id: forAccountId, action: 'get', params: { profile_url: profileUrl } });
+    },
     /** Reactions a person has made. 1 credit per 10. */
     async getProfileReactions(forAccountId, profileUrl, { count = 10 } = {}) {
       const data = await call('profiles', null, null, { account_id: forAccountId, action: 'get_reactions', params: { profile_url: profileUrl, count } });
@@ -281,6 +290,21 @@ function createMockClient({ log = console.log } = {}) {
     async getProfileComments(forAccountId, profileUrl) {
       return [{ comment_urn: `urn:li:comment:(ugcPost:1,${profileUrl.length})`, comment_content: 'Congratulations, well deserved!', created_time: Date.now() - 26 * 3600e3,
         commenter: { name: 'Watched Contact', profile_url: profileUrl }, post: { url: 'https://www.linkedin.com/feed/update/urn:li:ugcPost:1', content: 'I started a new job!', author: { name: 'Erik Berg' } } }];
+    },
+    async getViewers() {
+      return [
+        { title: 'Sara Lind', profile_url: 'https://www.linkedin.com/in/ACoAAMockSara', cta_action: 'Profile', image_url: null },
+        { title: 'Peter Holm', profile_url: 'https://www.linkedin.com/in/ACoAAMockPeter', cta_action: 'Profile', image_url: null },
+        { title: 'Someone at Acme', profile_url: null, cta_action: 'Search', image_url: null },
+      ];
+    },
+    async getProfile(forAccountId, profileUrl) {
+      const sara = /Sara/.test(profileUrl);
+      return sara
+        ? { first_name: 'Sara', last_name: 'Lind', profile_url: 'https://www.linkedin.com/in/sara-lind', headline: 'CEO at Nordbyte AB', location: 'Stockholm, Sweden', industry: 'Software Development',
+          experience: [{ title: 'CEO', company: 'Nordbyte AB', start_date: '1/2020', end_date: '' }], relationship: '2nd degree', summary: 'Building B2B SaaS.' }
+        : { first_name: 'Peter', last_name: 'Holm', profile_url: 'https://www.linkedin.com/in/peter-holm', headline: 'Student at KTH', location: 'Uppsala, Sweden', industry: 'Education',
+          experience: [], relationship: '3rd degree', summary: '' };
     },
     async getProfileReactions(forAccountId, profileUrl) {
       return [{ reaction_id: `urn:li:fsd_update:(urn:li:activity:2,${profileUrl.length})`, reaction_type: 'CELEBRATE', reaction_target: 'POST', reaction_time_days: 2,

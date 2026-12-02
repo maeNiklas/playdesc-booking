@@ -57,6 +57,12 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       // Judge new activities of watched contacts against the Context so they show up under Prospects.
       try { r.activityScores = await ctx.prospects.scoreActivities(); } catch (err) { r.activityScoresError = err.message; }
     }
+    if (ctx.viewers) {
+      try {
+        r.viewers = await ctx.viewers.syncAll();
+        r.viewerScores = await ctx.viewers.scorePending();
+      } catch (err) { r.viewersError = err.message; }
+    }
     if (ctx.outgoing) {
       try { r.webhooks = await ctx.outgoing.deliverPending(); } catch (err) { r.webhooksError = err.message; }
     }
@@ -388,8 +394,11 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.get('/api/v2/prospects', requireAdmin, wrap(async (req, res) => {
     const { prospects, connections } = await getCtx();
     const minScore = Math.max(0, Math.min(100, Number(req.query.minScore) || 0));
-    const [data, activity, accounts] = await Promise.all([prospects.list({ minScore }), prospects.activityList({ level: req.query.activityLevel == null ? undefined : Number(req.query.activityLevel) }), connections.linkedinAccounts().catch(() => [])]);
-    res.json({ ...data, activity, accounts });
+    const { viewers } = await getCtx();
+    const [data, activity, viewerData, accounts] = await Promise.all([prospects.list({ minScore }),
+      prospects.activityList({ level: req.query.activityLevel == null ? undefined : Number(req.query.activityLevel) }),
+      viewers.list({ minScore }), connections.linkedinAccounts().catch(() => [])]);
+    res.json({ ...data, activity, viewers: viewerData, accounts });
   }));
   app.post('/api/v2/prospects/score', requireAdmin, wrap(async (req, res) => {
     const { prospects } = await getCtx();
@@ -398,16 +407,34 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     // Companies first, then watched contacts' activities – one AI request per call.
     const r = await prospects.scorePending({ max: 1, timeBudgetMs: 5000 });
     if (r.scored || r.errors.length) return res.json({ ...r, remaining: r.remaining + await prospects.pendingActivityCount() });
+    const { viewers } = await getCtx();
     try {
       const a = await prospects.scoreActivities();
-      res.json({ scored: a.scored, remaining: r.remaining + a.remaining, errors: [] });
+      if (a.scored) return res.json({ scored: a.scored, remaining: r.remaining + a.remaining + await viewers.pendingCount(), errors: [] });
+      const v = await viewers.scorePending();
+      res.json({ scored: v.scored, remaining: r.remaining + v.remaining, errors: [] });
     } catch (err) {
-      res.json({ scored: 0, remaining: r.remaining + await prospects.pendingActivityCount(), errors: [err.message] });
+      res.json({ scored: 0, remaining: r.remaining + await prospects.pendingActivityCount() + await viewers.pendingCount(), errors: [err.message] });
     }
   }));
   app.put('/api/v2/prospects/activity-level', requireAdmin, wrap(async (req, res) => {
     const { prospects } = await getCtx();
     res.json({ level: await prospects.setActivityLevel((req.body || {}).level) });
+  }));
+  // Profile viewers: fetch new ones (at most every 30 minutes unless forced).
+  app.post('/api/v2/prospects/viewers/sync', requireAdmin, wrap(async (req, res) => {
+    const { viewers } = await getCtx();
+    res.json({ results: await viewers.syncAll({ ifStale: !(req.body && req.body.force) }) });
+  }));
+  app.post('/api/v2/prospects/viewers/generate', requireAdmin, wrap(async (req, res) => {
+    const { viewers } = await getCtx();
+    const b = req.body || {};
+    res.json(await viewers.generate({ viewerId: toId(b.viewerId), senderAccountId: b.senderAccountId || null, user: req.user }));
+  }));
+  app.post('/api/v2/prospects/viewers/:id/dismiss', requireAdmin, wrap(async (req, res) => {
+    const { viewers } = await getCtx();
+    await viewers.dismiss(toId(req.params.id));
+    res.json({ ok: true });
   }));
   app.post('/api/v2/prospects/activity/generate', requireAdmin, wrap(async (req, res) => {
     const { prospects } = await getCtx();
