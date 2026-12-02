@@ -54,7 +54,7 @@ test('recent activities of watched contacts are scored against the context and l
   assert.doesNotMatch(prompts[0].prompt, /Someone/);
   assert.equal((await svc.scoreActivities()).scored, 0, 'nothing is scored twice');
 
-  const list = await svc.activityList({ minScore: 60 });
+  const list = await svc.activityList({ level: 7 });
   assert.equal(list.people.length, 1);
   assert.equal(list.watched, 2);
   const karin = list.people[0];
@@ -62,10 +62,10 @@ test('recent activities of watched contacts are scored against the context and l
   assert.equal(karin.activities[0].id, p1);
   assert.equal(karin.activities[0].what, 'wrote a post');
   assert.deepEqual(karin.accounts, [{ id: 'a2', name: 'Lisa' }]);
-  assert.equal((await svc.activityList({ minScore: 0 })).people.length, 2);
+  assert.equal((await svc.activityList({ level: 2 })).people.length, 2);
 
   await svc.dismissActivity(p1);
-  assert.equal((await svc.activityList({ minScore: 60 })).people.length, 0);
+  assert.equal((await svc.activityList({ level: 7 })).people.length, 0);
 });
 
 test('a message about the activity is written from a connected account and sent', async () => {
@@ -77,13 +77,13 @@ test('a message about the activity is written from a connected account and sent'
   assert.equal(draft.activity_id, p1);
   assert.match(prompts.at(-1).prompt, /struggling to scale outbound/);
   assert.equal(calls.length, 0, 'no connection check needed when already connected');
-  const listed = await svc.activityList({ minScore: 60 });
+  const listed = await svc.activityList({ level: 7 });
   assert.equal(listed.people[0].draft.id, draft.id);
 
   const sent = await svc.send(draft.id, { text: 'Hi Karin!', user: 'Niklas' });
   assert.equal(sent.status, 'sent');
   assert.deepEqual(calls.at(-1), ['send', 'a2', KARIN, 'Hi Karin!']);
-  assert.equal((await svc.activityList({ minScore: 60 })).people[0].sent.id, draft.id);
+  assert.equal((await svc.activityList({ level: 7 })).people[0].sent.id, draft.id);
 });
 
 test('a connection request is written when the sender is not connected', async () => {
@@ -94,4 +94,24 @@ test('a connection request is written when the sender is not connected', async (
   assert.ok(draft.text.length <= 300);
   await svc.send(draft.id, { user: 'Niklas' });
   assert.equal(calls.at(-1)[0], 'invite');
+});
+
+test('match level: 1 shows all activity (even unscored), 10 only very clear matches', async () => {
+  const { svc, p1, p2 } = await setup();
+  assert.equal(await svc.getActivityLevel(), 6, 'default level');
+  let all = await svc.activityList({ level: 1 });
+  assert.equal(all.people.length, 2, 'unscored activity counts at level 1');
+  assert.equal(all.people[0].activities[0].score, null);
+  assert.equal((await svc.activityList({ level: 2 })).people.length, 0, 'unscored activity is hidden above level 1');
+  await svc.scoreActivities(); // p1 scores 86, p2 12
+  assert.equal((await svc.activityList({ level: 2 })).people.length, 2);
+  assert.equal((await svc.activityList({ level: 9 })).people.length, 1);
+  assert.equal((await svc.activityList({ level: 10 })).people.length, 0);
+  await assert.rejects(svc.setActivityLevel(11), /1 to 10/);
+  await svc.setActivityLevel(1);
+  all = await svc.activityList();
+  assert.equal(all.level, 1);
+  assert.equal(all.people.length, 2);
+  await svc.dismissActivity(p2);
+  assert.deepEqual((await svc.activityList()).people.map((p) => p.activities[0].id), [p1]);
 });

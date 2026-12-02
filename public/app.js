@@ -640,7 +640,7 @@ function renderProspects() {
   const actPeople = act.people.filter((p) => !q || `${p.name} ${p.headline} ${p.activities.map((a) => `${a.text || ''} ${a.post_text || ''}`).join(' ')}`.toLowerCase().includes(q));
   const people = companies.reduce((n, c) => n + c.people.length, 0);
   const waiting = [d.pending ? `${d.pending} ${d.pending === 1 ? 'company' : 'companies'}` : '', act.pending ? `${act.pending} ${act.pending === 1 ? 'activity' : 'activities'}` : ''].filter(Boolean).join(' and ');
-  $('#pr-sub').textContent = `${actPeople.length} watched ${actPeople.length === 1 ? 'contact' : 'contacts'} with relevant activity · ${people} ${people === 1 ? 'person' : 'people'} at ${companies.length} ${companies.length === 1 ? 'company' : 'companies'}${waiting ? ` · ${waiting} not scored yet` : ''}`;
+  $('#pr-sub').textContent = `${actPeople.length} watched ${actPeople.length === 1 ? 'contact' : 'contacts'} with matching activity · ${people} ${people === 1 ? 'person' : 'people'} at ${companies.length} ${companies.length === 1 ? 'company' : 'companies'}${waiting ? ` · ${waiting} not scored yet` : ''}`;
   const notes = [];
   if (!d.contextDocs) notes.push('<div><span class="chip warn">No context</span> Add documents under <a href="#" data-goto="context">Context</a> so the AI knows what you do – scores and messages get much better.</div>');
   if (pr.progress) notes.push(`<div>${esc(pr.progress)}</div>`);
@@ -652,10 +652,11 @@ function renderProspects() {
   $('#pr-score').disabled = !total || pr.scoring;
   const accounts = d.accounts || [];
   const actEmpty = !act.watched ? 'You aren\'t watching anyone yet. Add people under <a href="#" data-goto="watched">Watched</a> – when they post, comment or react to something related to your Context, they show up here.'
-    : act.pending ? `${act.pending} recent ${act.pending === 1 ? 'activity is' : 'activities are'} waiting to be scored by AI.`
-    : act.people.length ? 'No activity matches the filter.'
-    : `None of your ${act.watched} watched ${act.watched === 1 ? 'contact has' : 'contacts have'} done anything related to your Context in the last 45 days (at this score). New activity is fetched daily.`;
-  const actHtml = `<h3 class="pr-section">Activity from watched contacts</h3>${actPeople.length ? actPeople.map((p) => activityCard(p, accounts)).join('') : `<div class="tl-empty">${actEmpty}</div>`}`;
+    : act.pending && act.level > 1 ? `${act.pending} recent ${act.pending === 1 ? 'activity is' : 'activities are'} waiting to be scored by AI.`
+    : act.people.length ? 'No activity matches the search.'
+    : act.level <= 1 ? `None of your ${act.watched} watched ${act.watched === 1 ? 'contact has' : 'contacts have'} any activity in the last 45 days. New activity is fetched daily.`
+    : `None of your ${act.watched} watched ${act.watched === 1 ? 'contact has' : 'contacts have'} done anything that matches your Context at level ${act.level} in the last 45 days. Lower the match level to see more.`;
+  const actHtml = `<h3 class="pr-section">Activity from watched contacts</h3>${levelControl(act.level || 6)}${actPeople.length ? actPeople.map((p) => activityCard(p, accounts)).join('') : `<div class="tl-empty">${actEmpty}</div>`}`;
   if (!companies.length) {
     const t = d.totals || {};
     const why = !t.received ? 'No companies have come in yet. Companies are sent to the Company match webhook (see Settings) or searched under Company match.'
@@ -718,6 +719,19 @@ function sentHtml(m) {
   if (!m) return '';
   return `<div class="pr-sent"><span class="chip ok">${m.mode === 'message' ? 'Message sent' : 'Connection request sent'}</span> <span class="muted">${fmtDateTime(m.sent_at)} from ${esc(m.sender_account_name || '')}${m.sent_by ? ' by ' + esc(m.sent_by) : ''}</span><div class="txt">${esc(m.text)}</div></div>`;
 }
+const LEVEL_TEXT = ['', 'All activity counts – nothing is filtered out', 'Barely related', 'Loosely related', 'Somewhat related', 'Related',
+  'Clearly related', 'Strongly related', 'Very strongly related', 'Direct match', 'Only very clear, direct matches with your Context'];
+const levelText = (l) => LEVEL_TEXT[l] + (l > 1 ? ` (AI score ${(l - 1) * 10}+)` : '');
+function levelControl(level) {
+  return `<div class="pa-level">
+    <label for="pa-level">Match with Context</label>
+    <span class="pa-level-end">All</span>
+    <input type="range" id="pa-level" min="1" max="10" step="1" value="${level}">
+    <span class="pa-level-end">Exact</span>
+    <strong id="pa-level-val">${level}/10</strong>
+    <span class="muted small" id="pa-level-text">${esc(levelText(level))}</span>
+  </div>`;
+}
 const ACT_ICON = { post: '✍️', reshare: '🔁', comment: '💬', reaction: '👍' };
 function activityCard(p, accounts) {
   const connectedIds = new Set(p.accounts.map((a) => a.id));
@@ -729,7 +743,7 @@ function activityCard(p, accounts) {
   const acts = p.activities.map((a) => {
     const quote = a.text || a.post_text || '';
     return `<div class="pa-item">
-      <div class="pr-score ${scoreClass(a.score)}" title="How relevant this activity is to your Context">${a.score}</div>
+      <div class="pr-score ${scoreClass(a.score)}" title="${a.score == null ? 'Not scored by AI yet' : 'How well this activity matches your Context (0-100)'}">${a.score == null ? '–' : a.score}</div>
       <div class="pa-body">
         <div class="pa-what">${ACT_ICON[a.type] || '•'} ${esc(a.what[0].toUpperCase() + a.what.slice(1))} · <span class="muted">${a.approx ? '~' : ''}${fmtDateTime(a.at)}</span>${a.post_url ? ` · ${tlLink(a.post_url, 'View on LinkedIn')}` : ''}</div>
         ${quote ? `<div class="pa-quote">${esc(quote)}</div>` : ''}
@@ -780,6 +794,18 @@ function bindProspectEvents() {
     } catch (err) { toast(err.message, true); }
     loadProspects();
   }));
+  const lv = $('#pa-level');
+  if (lv) {
+    lv.addEventListener('input', () => {
+      const l = Number(lv.value);
+      $('#pa-level-val').textContent = `${l}/10`;
+      $('#pa-level-text').textContent = levelText(l);
+    });
+    lv.addEventListener('change', async () => {
+      try { await api('/v2/prospects/activity-level', { method: 'PUT', body: { level: Number(lv.value) } }); } catch (err) { toast(err.message, true); }
+      loadProspects();
+    });
+  }
   $$('[data-pa-dismiss]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
     try { await api(`/v2/prospects/activity/${b.dataset.paDismiss}/dismiss`, { body: {} }); } catch (err) { toast(err.message, true); }

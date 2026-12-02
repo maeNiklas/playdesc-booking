@@ -323,23 +323,40 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
   }
 
   /** Watched contacts with relevant recent activity, grouped per person, best first. */
-  async function activityList({ minScore = 0 } = {}) {
+  /** Match level 1-10 (how closely an activity must match the Context). 1 = all activity counts. */
+  const levelToMinScore = (level) => (level <= 1 ? null : (level - 1) * 10);
+  async function getActivityLevel() {
+    const v = Number((await db.get("SELECT value FROM settings WHERE key = 'activity_match_level'"))?.value);
+    return Number.isInteger(v) && v >= 1 && v <= 10 ? v : 6;
+  }
+  async function setActivityLevel(level) {
+    const l = Number(level);
+    if (!Number.isInteger(l) || l < 1 || l > 10) throw httpError(400, 'The match level must be a whole number from 1 to 10.');
+    await db.run(`INSERT INTO settings (key, value) VALUES ('activity_match_level', $1)
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [String(l)]);
+    return l;
+  }
+
+  async function activityList({ level } = {}) {
+    const lvl = level == null ? await getActivityLevel() : Math.max(1, Math.min(10, Math.round(Number(level)) || 1));
+    const minScore = levelToMinScore(lvl);
     const rows = await db.all(`SELECT a.id, a.type, a.text, a.post_url, a.post_author_name, a.post_text, a.reaction_type, a.header,
         a.occurred_at, a.occurred_approx, a.detected_at, a.actor_profile_url, a.actor_name, a.actor_headline, a.actor_picture,
         w.name AS w_name, w.headline AS w_headline, w.picture AS w_picture, s.score, s.reason, s.angle, s.created_at AS scored_at
-      FROM activity_scores s JOIN linkedin_activities a ON a.id = s.activity_id
-      JOIN watched_contacts w ON w.profile_url = a.actor_profile_url
-      WHERE NOT s.dismissed AND s.score >= $1 AND ${RECENT}
-      ORDER BY s.score DESC, COALESCE(a.occurred_at, a.detected_at) DESC LIMIT 300`, [Math.max(Number(minScore) || 0, 1)]);
+      FROM linkedin_activities a JOIN watched_contacts w ON w.profile_url = a.actor_profile_url
+      LEFT JOIN activity_scores s ON s.activity_id = a.id
+      WHERE s.dismissed IS NOT TRUE AND ${RECENT}
+        AND ($1::int IS NULL OR s.score >= $1::int)
+      ORDER BY s.score DESC NULLS LAST, COALESCE(a.occurred_at, a.detected_at) DESC LIMIT 300`, [minScore]);
     const people = new Map();
     for (const a of rows) {
       const key = a.actor_profile_url;
       if (!people.has(key)) {
         people.set(key, { key, name: a.w_name || a.actor_name, headline: a.w_headline || a.actor_headline, picture: a.w_picture || a.actor_picture,
-          profile_url: key, score: a.score, activities: [] });
+          profile_url: key, score: a.score, latest: a.occurred_at || a.detected_at, activities: [] });
       }
       const p = people.get(key);
-      if (p.activities.length < 3) {
+      if (p.activities.length < (minScore == null ? 5 : 3)) {
         p.activities.push({ id: a.id, type: a.type, what: describeActivity(a), text: a.text, post_url: a.post_url, post_author_name: a.post_author_name,
           post_text: a.post_text, at: a.occurred_at || a.detected_at, approx: a.occurred_approx || !a.occurred_at, score: a.score, reason: a.reason, angle: a.angle });
       }
@@ -352,13 +369,15 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
       p.sent = msgs.find((x) => x.status === 'sent') || null;
       list.push(p);
     }
-    list.sort((a, b) => b.score - a.score);
+    list.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || new Date(b.latest) - new Date(a.latest));
     const { n: watched } = await db.get('SELECT COUNT(*)::int AS n FROM watched_contacts');
-    return { people: list, watched, pending: await pendingActivityCount() };
+    return { people: list, watched, pending: await pendingActivityCount(), level: lvl, minScore };
   }
 
   async function dismissActivity(activityId) {
-    await db.run('UPDATE activity_scores SET dismissed = true WHERE activity_id = $1', [activityId]);
+    // Also works for activities the AI hasn't scored (shown when the match level is 1).
+    await db.run(`INSERT INTO activity_scores (activity_id, score, dismissed) VALUES ($1, 0, true)
+      ON CONFLICT (activity_id) DO UPDATE SET dismissed = true`, [activityId]);
   }
 
   // ---------- Generate & send ----------
@@ -494,7 +513,7 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
   }
 
   return { listDocs, saveDoc, setDocEnabled, deleteDoc, contextText, scoreCompany, scorePending, list, generate, send, discard,
-    scoreActivities, activityList, dismissActivity, generateForActivity, pendingActivityCount };
+    scoreActivities, activityList, dismissActivity, getActivityLevel, setActivityLevel, generateForActivity, pendingActivityCount };
 }
 
 module.exports = { createProspectsService, fitInviteNote, personKey, INVITE_NOTE_MAX };

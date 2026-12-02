@@ -419,3 +419,8 @@ dialog::backdrop { background: rgba(20, 22, 31, .35); }
 .pa-quote.sub { color: var(--muted); padding-left: 10px; border-left: 3px solid var(--border); -webkit-line-clamp: 2; }
 @media (max-width: 640px) { .pa-card .pr-head { flex-wrap: wrap; } .pa-card .pr-head-actions { width: 100%; justify-content: flex-start; } }
 button.ghost { background: transparent; border-color: transparent; color: var(--muted); } button.ghost:hover { background: var(--hover); }
+
+.pa-level { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; padding: 10px 14px; margin-bottom: 12px; font-size: 13px; }
+.pa-level label { font-weight: 600; }
+.pa-level input[type=range] { width: 220px; max-width: 100%; accent-color: var(--ink); padding: 0; }
+.pa-level-end { color: var(--muted); font-size: 12px; }

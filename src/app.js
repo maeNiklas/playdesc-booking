@@ -382,7 +382,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.get('/api/v2/prospects', requireAdmin, wrap(async (req, res) => {
     const { prospects, connections } = await getCtx();
     const minScore = Math.max(0, Math.min(100, Number(req.query.minScore) || 0));
-    const [data, activity, accounts] = await Promise.all([prospects.list({ minScore }), prospects.activityList({ minScore }), connections.linkedinAccounts().catch(() => [])]);
+    const [data, activity, accounts] = await Promise.all([prospects.list({ minScore }), prospects.activityList({ level: req.query.activityLevel == null ? undefined : Number(req.query.activityLevel) }), connections.linkedinAccounts().catch(() => [])]);
     res.json({ ...data, activity, accounts });
   }));
   app.post('/api/v2/prospects/score', requireAdmin, wrap(async (req, res) => {
@@ -398,6 +398,10 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     } catch (err) {
       res.json({ scored: 0, remaining: r.remaining + await prospects.pendingActivityCount(), errors: [err.message] });
     }
+  }));
+  app.put('/api/v2/prospects/activity-level', requireAdmin, wrap(async (req, res) => {
+    const { prospects } = await getCtx();
+    res.json({ level: await prospects.setActivityLevel((req.body || {}).level) });
   }));
   app.post('/api/v2/prospects/activity/generate', requireAdmin, wrap(async (req, res) => {
     const { prospects } = await getCtx();
