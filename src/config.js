@@ -136,6 +136,8 @@ function makeContextFactory(config) {
       // Mindwile's own account from Vercel comes back if it is still connected and no other customer has it.
       try {
         const { items } = await keyClient(t, tenants).listAccounts();
+        const owners = (await tenants.all()).filter((o) => Array.isArray(o.account_ids) && o.account_ids.length).map((o) => `${o.name}=${o.account_ids.join('+')}`);
+        console.log(`Mindwile has no LinkedIn account. On key: ${(items || []).map((a) => `${a.account_id}(${a.platform || '?'})`).join(', ') || 'none'}; default ${config.accountId}; owned: ${owners.join('; ') || 'none'}`);
         if ((items || []).some((a) => a.account_id === config.accountId)) t = await tenants.reclaimDefault(t, config.accountId);
       } catch (err) { console.error('Reclaim default account:', err.message); }
     }
