@@ -298,14 +298,25 @@ function renderLinkedin(d) {
       <td><label class="ad-check"><input type="checkbox" name="acc" value="${esc(a.id)}" ${mine.has(a.id) ? 'checked' : ''}> <span><strong>${esc(a.name || '(unnamed)')}</strong><span class="muted small"> · ${esc(a.id)}</span></span></label></td>
       <td><input type="radio" name="main" value="${esc(a.id)}" ${t.mainAccountId === a.id ? 'checked' : ''} aria-label="Main account"></td>
       <td><span class="chip ${a.status === 'connected' ? 'ok' : 'warn'}">${esc(a.status || '–')}</span></td>
-      <td class="muted small">${elsewhere.length ? esc(elsewhere.join(', ')) : '–'}</td></tr>`;
+      <td class="muted small">${elsewhere.length ? esc(elsewhere.join(', ')) : '–'}</td>
+      <td>${mine.has(a.id) || (all && !elsewhere.length) ? `<button type="button" class="small danger" data-ad-disconnect="${esc(a.id)}" data-name="${esc(a.name || a.id)}">Disconnect</button>` : ''}</td></tr>`;
   };
-  const table = (list, head) => `<table class="grid ad-li"><thead><tr><th>${head}</th><th>Main</th><th>Status</th><th>Now used by</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table>`;
+  const table = (list, head) => `<table class="grid ad-li"><thead><tr><th>${head}</th><th>Main</th><th>Status</th><th>Now used by</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table>`;
+  const bindDisconnect = () => $$('[data-ad-disconnect]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`Disconnect ${b.dataset.name} from ${t.name}?\n\nThe LinkedIn account is logged out of LinkupAPI and removed from ${t.name}. Nothing can be sent from it until someone connects it again. Contacts and history are kept.`)) return;
+    b.disabled = true;
+    try {
+      await api(`/admin/tenants/${t.id}/linkedin/${encodeURIComponent(b.dataset.adDisconnect)}/disconnect`, { body: {} });
+      toast(`${b.dataset.name} disconnected`);
+    } catch (err) { toast(err.message, true); }
+    openCustomer(t.id);
+  }));
   if (t.own) {
     $('#ad-li-desc').textContent = 'Pick which LinkedIn accounts (connected in LinkupAPI) belong to your company. The main account is used for searches and messages.';
     $('#ad-li-list').innerHTML = table(d.accounts, `Belongs to ${esc(t.name)}`);
     $('#ad-li-save').hidden = false;
     syncAllToggle();
+    bindDisconnect();
     return;
   }
   // Another customer: only its own accounts. Accounts of other customers (e.g. yours) stay out of sight
@@ -320,6 +331,7 @@ function renderLinkedin(d) {
         <p class="muted small">Only if an account that belongs to someone else should be used by ${esc(t.name)} instead. Ticking it takes it away from where it's used now.</p>
         ${table(others, 'Account')}</details>` : '');
   $('#ad-li-save').hidden = !own.length;
+  bindDisconnect();
   const move = $('.ad-li-move');
   if (move) move.addEventListener('toggle', () => { $('#ad-li-save').hidden = !own.length && !move.open; });
 }

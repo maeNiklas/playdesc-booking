@@ -317,6 +317,11 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const accountId = String((req.body || {}).accountId || '').slice(0, 100);
     res.json({ account: await linkedin.claim({ account: req.account, accountId, listAccounts: () => connections.linkedinAccounts() }) });
   }));
+  // Disconnect a LinkedIn account (its owner or an admin).
+  app.post('/api/linkedin/accounts/:accountId/disconnect', wrap(async (req, res) => {
+    const { linkedin } = await getCtx(req.tenantId);
+    res.json(await linkedin.disconnect({ account: req.account, accountId: String(req.params.accountId).slice(0, 100) }));
+  }));
   app.delete('/api/linkedin/owners/:accountId', requireAdmin, wrap(async (req, res) => {
     const { linkedin } = await getCtx(req.tenantId);
     await linkedin.release(String(req.params.accountId).slice(0, 100));
@@ -791,6 +796,14 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { tenants } = await getCtx.root();
     const inv = await tenants.createInvite(toId(req.params.id), req.body || {}, req.user);
     res.json(await deliverInvite(req, inv, { send: (req.body || {}).send !== false }));
+  }));
+
+  app.post('/api/admin/tenants/:id/linkedin/:accountId/disconnect', requirePlatformAdmin, wrap(async (req, res) => {
+    const { tenants } = await getCtx.root();
+    const t = await tenants.get(toId(req.params.id), { fresh: true });
+    if (!t) throw httpError(404, 'Customer not found.');
+    const { linkedin } = await getCtx(t.id);
+    res.json(await linkedin.disconnect({ account: { name: req.user, role: 'admin' }, accountId: String(req.params.accountId).slice(0, 100) }));
   }));
 
   app.post('/api/admin/invites/:id/resend', requirePlatformAdmin, wrap(async (req, res) => {

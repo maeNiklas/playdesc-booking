@@ -137,12 +137,39 @@ function createLinkedinConnectService({ db, client, tenant, tenants, defaultAcco
     return { id: a.id, name: a.name };
   }
 
+  /**
+   * Disconnects a LinkedIn account: ends its session in LinkupAPI and takes it off the customer.
+   * Contacts and history stay. Its owner or an admin may do it.
+   */
+  async function disconnect({ account, accountId }) {
+    const c = needClient();
+    const t = await tenant();
+    const allowed = await tenants.allowedAccounts(t);
+    if (!accountId || !allowed.has(accountId)) throw httpError(403, "That LinkedIn account isn't connected to this account.");
+    const own = await db.get('SELECT user_key, account_name FROM linkedin_owners WHERE account_id = $1', [accountId]);
+    if (account.role !== 'admin' && (!own || own.user_key !== userKeyOf(account))) throw httpError(403, 'Only its owner or an admin can disconnect that LinkedIn account.');
+    try {
+      await c.deleteAccount(accountId);
+    } catch (err) {
+      if (err.status !== 404) throw err; // already gone in LinkupAPI: just clean up here
+    }
+    if (Array.isArray(t.account_ids)) {
+      const ids = t.account_ids.filter((x) => x !== accountId);
+      await tenants.update(t.id, { accountIds: ids, mainAccountId: t.main_account_id === accountId ? ids[0] || null : t.main_account_id });
+    } else if (t.main_account_id === accountId) {
+      await tenants.update(t.id, { mainAccountId: null });
+    }
+    await db.run('DELETE FROM linkedin_owners WHERE account_id = $1', [accountId]);
+    log(`LinkedIn account disconnected: ${own?.account_name || accountId} by ${account.name || '?'}`);
+    return { ok: true, id: accountId, wasDefault: accountId === defaultAccountId };
+  }
+
   /** Admins: unlink a user from an account (the account itself stays connected). */
   async function release(accountId) {
     await db.run('DELETE FROM linkedin_owners WHERE account_id = $1', [accountId]);
   }
 
-  return { owners, mine, start, complete, callback, unclaimed, claim, release, userKeyOf };
+  return { owners, mine, start, complete, callback, unclaimed, claim, release, disconnect, userKeyOf };
 }
 
 module.exports = { createLinkedinConnectService, userKeyOf };

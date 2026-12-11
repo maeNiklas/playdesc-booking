@@ -211,6 +211,25 @@ test('a new user connects their own LinkedIn first; it joins their customer only
     assert.deepEqual(novaAcc.accounts.map((a) => [a.id, a.owner]), [[r.account.id, 'Nora Nova']]);
     const pdAcc = (await call('/api/v2/linkedin/accounts', { cookie: niklas })).body;
     assert.ok(!pdAcc.accounts.some((a) => a.id === r.account.id), 'playdesc no longer sees the customer account');
+
+    // Disconnect: other customers can't, Nora (the owner) can. It's gone from LinkupAPI and from Nova.
+    assert.equal((await call(`/api/linkedin/accounts/${r.account.id}/disconnect`, { cookie: niklas, body: {} })).status, 403);
+    assert.equal((await call(`/api/linkedin/accounts/${r.account.id}/disconnect`, { cookie: nora, body: {} })).status, 200);
+    const t2 = await (await getCtx.root()).tenants.get(tenant.id, { fresh: true });
+    assert.deepEqual(t2.account_ids, []);
+    assert.equal(t2.main_account_id, null);
+    me = (await call('/api/me', { cookie: nora })).body;
+    assert.equal(me.linkedin.needsConnect, true);
+    assert.deepEqual((await call('/api/v2/linkedin/accounts', { cookie: nora })).body.accounts, []);
+
+    // The platform admin can disconnect an account on a customer too.
+    const { url: url2 } = (await call('/api/linkedin/connect', { cookie: nora, body: {} })).body;
+    await fetch(url2, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'email=nora2%40nova.se' });
+    const r2 = (await call('/api/linkedin/connect/complete', { cookie: nora, body: {} })).body;
+    assert.equal(r2.status, 'connected');
+    assert.equal((await call(`/api/admin/tenants/${tenant.id}/linkedin/${r2.account.id}/disconnect`, { cookie: nora, body: {} })).status, 403);
+    assert.equal((await call(`/api/admin/tenants/${tenant.id}/linkedin/${r2.account.id}/disconnect`, { cookie: niklas, body: {} })).status, 200);
+    assert.deepEqual((await (await getCtx.root()).tenants.get(tenant.id, { fresh: true })).account_ids, []);
   } finally { server.close(); }
 });
 

@@ -80,11 +80,22 @@ async function loadLinkedinAccounts() {
         <td>${esc(a.country)}</td>
         <td>${seats.length ? seats.map((s) => `<span class="chip neutral">${s}</span>`).join(' ') : '<span class="muted">–</span>'}</td>
         <td class="muted">${a.createdAt ? fmtDateTime(a.createdAt) : '–'}</td>
-        <td>${canReconnect ? `<div class="actions"><button class="small primary" data-li-reconnect="${esc(a.id)}">Reconnect</button></div>` : ''}</td>
+        <td><div class="actions">${canReconnect ? `<button class="small primary" data-li-reconnect="${esc(a.id)}">Reconnect</button>` : ''}${a.platform === 'linkedin' ? `<button class="small danger" data-li-disconnect="${esc(a.id)}" data-name="${esc(a.name || a.id)}">Disconnect</button>` : ''}</div></td>
       </tr>`;
     }).join('') || '<tr><td colspan="7" class="empty-row">No LinkedIn accounts yet – connect one above.</td></tr>';
     $$('[data-li-connect]').forEach((b) => b.addEventListener('click', () => startLinkedinConnect()));
     $$('[data-li-reconnect]').forEach((b) => b.addEventListener('click', () => startLinkedinConnect(b.dataset.liReconnect)));
+    $$('[data-li-disconnect]').forEach((b) => b.addEventListener('click', async () => {
+      const main = b.dataset.liDisconnect === activeAccountId;
+      if (!confirm(`Disconnect ${b.dataset.name}?\n\nIt is logged out of LinkupAPI and removed from this account, so nothing can be sent from it or read from it any more. Contacts and history are kept, and it can be connected again later.${main ? '\n\nThis is the main account – searches and lists use it.' : ''}`)) return;
+      b.disabled = true;
+      try {
+        await api(`/linkedin/accounts/${encodeURIComponent(b.dataset.liDisconnect)}/disconnect`, { body: {} });
+        toast(`${b.dataset.name} disconnected`);
+        state.me = await api('/me');
+      } catch (err) { toast(err.message, true); }
+      loadLinkedinAccounts();
+    }));
     $$('[data-li-release]').forEach((b) => b.addEventListener('click', async () => {
       if (!confirm('Unlink this person from the LinkedIn account? The account stays connected; they\'ll be asked to connect or pick an account next time they log in.')) return;
       try { await api('/linkedin/owners/' + encodeURIComponent(b.dataset.liRelease), { method: 'DELETE' }); state.me = await api('/me'); } catch (err) { toast(err.message, true); }

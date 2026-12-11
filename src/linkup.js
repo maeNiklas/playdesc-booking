@@ -51,9 +51,10 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
     return body.data;
   }
 
-  /** GET request to LinkupAPI (e.g. /accounts). */
-  async function get(path) {
+  /** GET (or DELETE) request to LinkupAPI (e.g. /accounts). */
+  async function get(path, method = 'GET') {
     const res = await fetchImpl(`${BASE_URL}${path}`, {
+      method,
       headers: { 'x-api-key': apiKey },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -130,6 +131,10 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
     /** One account's details and status. Free. */
     async getAccount(id) {
       return get(`/accounts/${encodeURIComponent(id)}`);
+    },
+    /** Disconnects a LinkedIn account from LinkupAPI (ends its session). It has to be connected again to be used. */
+    async deleteAccount(id) {
+      return get(`/accounts/${encodeURIComponent(id)}`, 'DELETE');
     },
     /** All accounts (LinkedIn, email, WhatsApp …) linked to the API key. Free call. */
     async listAccounts() {
@@ -361,6 +366,13 @@ function createMockClient({ log = console.log } = {}) {
       const a = mockAccounts.find((x) => x.account_id === id);
       if (!a) throw new LinkupError('Account not found', { status: 404 });
       return { ...a };
+    },
+    async deleteAccount(id) {
+      const i = mockAccounts.findIndex((x) => x.account_id === id);
+      if (i < 0) throw new LinkupError('Account not found', { status: 404 });
+      mockAccounts.splice(i, 1);
+      log(`[MOCK] LinkedIn account disconnected: ${id}`);
+      return { deleted: true };
     },
     /** Test mode only: what the hosted page does when the user signs in. Returns where to send the user. */
     mockCompleteConnectLink(id, accountName) {
