@@ -442,7 +442,13 @@ const PLATFORM_SCHEMA = `
     used_at TIMESTAMPTZ,
     used_by TEXT,
     revoked_at TIMESTAMPTZ
-  )
+  );
+  ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'paid';
+  ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS contact_name TEXT NOT NULL DEFAULT '';
+  ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS contact_email TEXT NOT NULL DEFAULT '';
+  ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';
+  ALTER TABLE platform.invites ADD COLUMN IF NOT EXISTS email_sent_at TIMESTAMPTZ;
+  ALTER TABLE platform.invites ADD COLUMN IF NOT EXISTS email_error TEXT
 `;
 
 const SCHEMA_VERSION = require('node:crypto').createHash('sha256').update(SCHEMA).digest('hex').slice(0, 16);

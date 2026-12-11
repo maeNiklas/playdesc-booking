@@ -1,4 +1,5 @@
 const express = require('express');
+const { createMailer, inviteEmail } = require('./email');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const { httpError, INVITE_NOTE_MAX } = require('./outreach');
@@ -11,7 +12,7 @@ const { parseCompanyInput, lookupResponse } = require('./companies');
  * Builds the Express app. getCtx() returns { db, linkup, outreach } (created once per process/cold start).
  * config: { users, appPassword, sessionSecret, cronSecret }
  */
-function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret, serveStatic = true, platformAdmins }) {
+function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret, serveStatic = true, platformAdmins, mailer = createMailer(), appUrl = '' }) {
   const adminNames = (platformAdmins || users.slice(0, 1).map((u) => u.name)).map((n) => String(n).toLowerCase());
   const isPlatformAdminName = (name) => adminNames.includes(String(name || '').toLowerCase());
   const app = express();
@@ -697,8 +698,23 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   const publicTenant = (t) => ({
     id: t.id, name: t.name, status: t.status, createdAt: t.created_at, createdBy: t.created_by,
     accountIds: t.account_ids, mainAccountId: t.main_account_id, ownLinkupKey: !!t.linkup_api_key, own: t.id === 1,
+    plan: t.plan || 'paid', contactName: t.contact_name || '', contactEmail: t.contact_email || '', notes: t.notes || '',
   });
-  const originOf = (req) => `${isHttps(req) ? 'https' : 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
+  const originOf = (req) => appUrl || `${isHttps(req) ? 'https' : 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
+
+  /** Emails an invitation link (when it has an address) and remembers whether it went out. */
+  async function deliverInvite(req, { invite, token, tenant }, { newCustomer = false, send = true } = {}) {
+    const { tenants } = await getCtx.root();
+    const link = `${originOf(req)}/?invite=${token}`;
+    let email = { sent: false, skipped: true };
+    if (send && invite.email) {
+      const msg = inviteEmail({ customer: tenant.name, inviter: req.user, name: invite.name, link, role: invite.role, expiresAt: invite.expires_at, newCustomer });
+      email = await mailer.send({ to: invite.email, ...msg });
+      invite = (await tenants.markInviteEmail(invite.id, email)) || invite;
+      if (!email.sent) console.warn(`Invitation email to customer ${tenant.id} not sent: ${email.error}`);
+    }
+    return { invite, link, email: { sent: !!email.sent, error: email.error || null, to: invite.email || null, skipped: !!email.skipped } };
+  }
 
   app.get('/api/admin/tenants', requirePlatformAdmin, wrap(async (req, res) => {
     const { tenants, db: rootDb } = await getCtx.root();
@@ -716,8 +732,15 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
 
   app.post('/api/admin/tenants', requirePlatformAdmin, wrap(async (req, res) => {
     const { tenants } = await getCtx.root();
-    const t = await tenants.create({ name: (req.body || {}).name, by: req.user });
-    res.json({ tenant: publicTenant(t) });
+    const b = req.body || {};
+    const t = await tenants.create({ name: b.name, by: req.user, plan: b.plan, contactName: b.contactName, contactEmail: b.contactEmail, notes: b.notes });
+    // The contact person becomes the customer's first admin and gets the invitation by email.
+    let invitation = null;
+    if (t.contact_email) {
+      const inv = await tenants.createInvite(t.id, { email: t.contact_email, name: t.contact_name, role: 'admin' }, req.user);
+      invitation = await deliverInvite(req, inv, { newCustomer: true, send: b.sendInvite !== false });
+    }
+    res.json({ tenant: publicTenant(t), invitation, emailConfigured: mailer.configured });
   }));
 
   app.get('/api/admin/tenants/:id', requirePlatformAdmin, wrap(async (req, res) => {
@@ -766,8 +789,14 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
 
   app.post('/api/admin/tenants/:id/invites', requirePlatformAdmin, wrap(async (req, res) => {
     const { tenants } = await getCtx.root();
-    const { invite, token } = await tenants.createInvite(toId(req.params.id), req.body || {}, req.user);
-    res.json({ invite, link: `${originOf(req)}/?invite=${token}` });
+    const inv = await tenants.createInvite(toId(req.params.id), req.body || {}, req.user);
+    res.json(await deliverInvite(req, inv, { send: (req.body || {}).send !== false }));
+  }));
+
+  app.post('/api/admin/invites/:id/resend', requirePlatformAdmin, wrap(async (req, res) => {
+    const { tenants } = await getCtx.root();
+    const inv = await tenants.renewInvite(toId(req.params.id));
+    res.json(await deliverInvite(req, inv));
   }));
 
   app.delete('/api/admin/invites/:id', requirePlatformAdmin, wrap(async (req, res) => {
@@ -783,6 +812,32 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     if (!t) throw httpError(404, 'Customer not found.');
     setSession(req, res, { name: req.account.name, tid: t.id });
     res.json({ ok: true, customer: t.name });
+  }));
+
+  // ---------- Invitations within the customer (its admins invite colleagues by email) ----------
+  app.get('/api/invites', requireAdmin, wrap(async (req, res) => {
+    const { tenants } = await getCtx.root();
+    const open = (await tenants.listInvites(req.tenantId)).filter((i) => !i.used_at && !i.revoked_at);
+    res.json({ invites: open, emailConfigured: mailer.configured });
+  }));
+  app.post('/api/invites', requireAdmin, wrap(async (req, res) => {
+    const { tenants } = await getCtx.root();
+    const b = req.body || {};
+    if (!String(b.email || '').trim()) throw httpError(400, 'Enter the email address of the person you want to invite.');
+    const { db } = await getCtx(req.tenantId);
+    const taken = await db.get('SELECT 1 FROM platform.invites WHERE tenant_id = $1 AND lower(email) = lower($2) AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()', [req.tenantId, String(b.email).trim()]);
+    if (taken) throw httpError(409, 'That person already has an open invitation – send it again from the list instead.');
+    const inv = await tenants.createInvite(req.tenantId, { email: b.email, name: b.name, role: b.role || 'user' }, req.user);
+    res.json(await deliverInvite(req, inv));
+  }));
+  app.post('/api/invites/:id/resend', requireAdmin, wrap(async (req, res) => {
+    const { tenants } = await getCtx.root();
+    res.json(await deliverInvite(req, await tenants.renewInvite(toId(req.params.id), req.tenantId)));
+  }));
+  app.delete('/api/invites/:id', requireAdmin, wrap(async (req, res) => {
+    const { tenants } = await getCtx.root();
+    if (!await tenants.revokeInvite(toId(req.params.id), req.tenantId)) throw httpError(404, 'Invitation not found.');
+    res.json({ ok: true });
   }));
 
   // ---------- Users (admins only) ----------

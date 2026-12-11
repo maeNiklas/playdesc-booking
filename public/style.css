@@ -531,8 +531,18 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .ad-key { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px; }
 .ad-key summary { cursor: pointer; font-weight: 500; font-size: 13px; }
 .ad-danger { border-color: #fecaca; }
+.ad-plan { border: 0; padding: 0; margin: 4px 0 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ad-plan legend { font-size: 13px; font-weight: 500; margin-bottom: 6px; padding: 0; }
+.ad-plan-opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; cursor: pointer; font-weight: 400; margin: 0; }
+.ad-plan-opt input { width: auto; margin: 3px 0 0; }
+.ad-plan-opt > span { display: grid; gap: 2px; }
+.ad-plan-opt:has(input:checked) { border-color: var(--text); background: var(--hover); }
+#ad-cust-dialog .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 560px) { #ad-cust-dialog .grid2, .ad-plan { grid-template-columns: 1fr; } }
 #ad-detail .page-head h1 .chip { vertical-align: middle; }
 .cust-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--info-bg); color: var(--info); padding: 8px 18px; font-size: 13px; border-bottom: 1px solid var(--border); }
 .cust-banner button { padding: 3px 10px; font-size: 12.5px; }
 .cust-name { display: block; font-size: 12px; color: var(--muted); padding: 0 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 860px) { .ad-grid { grid-template-columns: 1fr; } }
+
+.small-h { font-size: 14px; margin: 0 0 8px; }

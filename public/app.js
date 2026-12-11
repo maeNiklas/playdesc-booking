@@ -1049,6 +1049,7 @@ $('#logout').addEventListener('click', async () => { await api('/logout', { body
 // ---------------- Users ----------------
 const ROLE_LABEL = { admin: ['Admin', 'info'], user: ['User', 'neutral'] };
 async function loadUsers() {
+  loadInvites().catch(() => {});
   const { users, fixed, me } = await api('/users');
   const rows = [
     ...fixed.map((u) => ({ ...u, fixed: true })),
@@ -1110,6 +1111,74 @@ function userDialog(u) {
   d.returnValue = ''; d.showModal();
 }
 $('#new-user').addEventListener('click', () => userDialog(null));
+$('#invite-user').addEventListener('click', () => inviteDialog());
+
+// ---------------- Invitations (admins invite colleagues by email) ----------------
+async function loadInvites() {
+  const { invites } = await api('/invites');
+  $('#invites-box').hidden = !invites.length;
+  const now = Date.now();
+  $('#invites-table tbody').innerHTML = invites.map((i) => {
+    const expired = new Date(i.expires_at).getTime() < now;
+    const status = expired ? '<span class="chip neutral">Expired</span>'
+      : i.email_sent_at ? `<span class="chip warn">Invited</span> <span class="muted small">emailed ${fmtDateTime(i.email_sent_at)}</span>`
+        : i.email_error ? `<span class="chip bad" title="${esc(i.email_error)}">Email not sent</span>` : '<span class="chip warn">Invited</span>';
+    return `<tr>
+      <td><strong>${esc(i.name || i.email)}</strong>${i.name ? `<div class="muted small">${esc(i.email)}</div>` : ''}</td>
+      <td><span class="chip ${(ROLE_LABEL[i.role] || [])[1] || 'neutral'}">${(ROLE_LABEL[i.role] || [i.role])[0]}</span></td>
+      <td>${status}${expired ? '' : `<div class="muted small">valid until ${fmtDate(i.expires_at)}</div>`}</td>
+      <td class="muted small">${esc(i.created_by)}<div>${fmtDateTime(i.created_at)}</div></td>
+      <td><div class="actions"><button data-inv-resend="${i.id}">Send again</button><button data-inv-revoke="${i.id}" class="danger">Withdraw</button></div></td>
+    </tr>`;
+  }).join('');
+  $$('[data-inv-resend]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { inviteSent(await api(`/invites/${b.dataset.invResend}/resend`, { body: {} })); } catch (err) { toast(err.message, true); }
+    loadInvites();
+  }));
+  $$('[data-inv-revoke]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Withdraw this invitation? The link stops working.')) return;
+    try { await api(`/invites/${b.dataset.invRevoke}`, { method: 'DELETE' }); toast('Invitation withdrawn'); } catch (err) { toast(err.message, true); }
+    loadInvites();
+  }));
+}
+function inviteSent(r) {
+  if (r.email.sent) { toast(`Invitation emailed to ${r.email.to}`); return; }
+  // The email couldn't go out: show the link so it can be sent another way.
+  const d = $('#dialog');
+  const f = $('#dialog-form');
+  f.innerHTML = `<h2>Send the link yourself</h2>
+    <p class="small"><span class="error">The email could not be sent${r.email.error ? `: ${esc(r.email.error)}` : ''}.</span> Send this personal link to ${esc(r.email.to || 'the person')} another way (email, LinkedIn, Slack …). It works once and is valid for 14 days.</p>
+    <div class="secret-box"><input id="inv-link" readonly value="${esc(r.link)}"><button type="button" id="inv-copy">Copy</button></div>
+    <div class="row"><button value="cancel" class="primary">Done</button></div>`;
+  $('#inv-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(r.link); toast('Link copied'); } catch { $('#inv-link').select(); }
+  });
+  d.onclose = null;
+  d.returnValue = ''; d.showModal();
+}
+function inviteDialog() {
+  const d = $('#dialog');
+  const f = $('#dialog-form');
+  f.innerHTML = `<h2>Invite a colleague</h2>
+    <p class="small muted">They get an email with a personal link, choose their own login name and password, and connect their LinkedIn.</p>
+    <div class="grid2">
+      <label>Email <input name="email" type="email" required maxlength="200" autocomplete="off" placeholder="name@company.com"></label>
+      <label>Name (optional) <input name="name" maxlength="80" autocomplete="off"></label>
+    </div>
+    <label>Role <select name="role">
+      <option value="user">User – can work on the tasks and send messages</option>
+      <option value="admin">Admin – can also manage Context, sources, settings and users</option>
+    </select></label>
+    <div class="row"><button value="ok" class="primary">Send invitation</button><button value="cancel" formnovalidate>Cancel</button></div>`;
+  d.onclose = async () => {
+    if (d.returnValue !== 'ok') return;
+    const body = Object.fromEntries(new FormData(f));
+    try { inviteSent(await api('/invites', { body })); } catch (err) { toast(err.message, true); }
+    loadInvites().catch(() => {});
+  };
+  d.returnValue = ''; d.showModal();
+}
 
 $('#change-password').addEventListener('click', () => {
   const d = $('#dialog');

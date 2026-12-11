@@ -7,6 +7,26 @@ const { ensureTenantSchema } = require('./db');
 const { createSecretBox } = require('./ai');
 
 const INVITE_DAYS = 14;
+const PLANS = ['free', 'paid'];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const INVITE_COLS = 'id, tenant_id, email, name, role, created_by, created_at, expires_at, used_at, used_by, revoked_at, email_sent_at, email_error';
+
+/** Checks and cleans the customer details from the admin form. Only the given fields are returned. */
+function customerFields(b = {}) {
+  const out = {};
+  if (b.plan !== undefined) {
+    if (!PLANS.includes(b.plan)) throw httpError(400, 'Pick Free or Paid.');
+    out.plan = b.plan;
+  }
+  if (b.contactName !== undefined) out.contact_name = String(b.contactName || '').trim().replace(/\s+/g, ' ').slice(0, 100);
+  if (b.contactEmail !== undefined) {
+    const e = String(b.contactEmail || '').trim().toLowerCase().slice(0, 200);
+    if (e && !EMAIL_RE.test(e)) throw httpError(400, 'Invalid email address.');
+    out.contact_email = e;
+  }
+  if (b.notes !== undefined) out.notes = String(b.notes || '').trim().slice(0, 2000);
+  return out;
+}
 const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 
 function createTenantsService({ db, secret, log = console.log }) {
@@ -55,13 +75,15 @@ function createTenantsService({ db, secret, log = console.log }) {
       || rows.find((t) => t.account_ids == null) || null;
   }
 
-  async function create({ name, by }) {
+  async function create({ name, by, ...details }) {
     const n = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 100);
     if (!n) throw httpError(400, 'The customer needs a name.');
+    const fields = customerFields(details);
     if (await db.get('SELECT 1 FROM platform.tenants WHERE lower(name) = lower($1)', [n])) throw httpError(409, `A customer named "${n}" already exists.`);
     const row = await db.get("INSERT INTO platform.tenants (name, schema_name, account_ids, created_by) VALUES ($1, 'pending-' || md5(random()::text), '[]'::jsonb, $2) RETURNING id", [n, by || '']);
     const schemaName = `t_${row.id}`;
     await db.run('UPDATE platform.tenants SET schema_name = $1 WHERE id = $2', [schemaName, row.id]);
+    await setFields(row.id, fields);
     try {
       await ensureTenantSchema(db, schemaName);
     } catch (err) {
@@ -73,9 +95,14 @@ function createTenantsService({ db, secret, log = console.log }) {
     return get(row.id, { fresh: true });
   }
 
+  async function setFields(id, fields) {
+    for (const [col, v] of Object.entries(fields)) await db.run(`UPDATE platform.tenants SET ${col} = $1 WHERE id = $2`, [v, id]);
+  }
+
   async function update(id, b = {}, { accountsOnKey } = {}) {
     const t = await get(id, { fresh: true });
     if (!t) throw httpError(404, 'Customer not found.');
+    await setFields(t.id, customerFields(b));
     if (b.name !== undefined) {
       const n = String(b.name || '').trim().replace(/\s+/g, ' ').slice(0, 100);
       if (!n) throw httpError(400, 'The customer needs a name.');
@@ -145,18 +172,37 @@ function createTenantsService({ db, secret, log = console.log }) {
     const t = await get(tenantId, { fresh: true });
     if (!t) throw httpError(404, 'Customer not found.');
     const e = String(email || '').trim().toLowerCase().slice(0, 200);
-    if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw httpError(400, 'Invalid email address.');
+    if (e && !EMAIL_RE.test(e)) throw httpError(400, 'Invalid email address.');
     const r = role || 'admin';
     if (!['admin', 'user'].includes(r)) throw httpError(400, 'Invalid role.');
     const token = crypto.randomBytes(24).toString('base64url');
     const row = await db.get(`INSERT INTO platform.invites (tenant_id, token_hash, email, name, role, created_by, expires_at)
-      VALUES ($1, $2, $3, $4, $5, $6, now() + interval '${INVITE_DAYS} days') RETURNING id, email, name, role, created_by, created_at, expires_at, used_at, used_by, revoked_at`,
+      VALUES ($1, $2, $3, $4, $5, $6, now() + interval '${INVITE_DAYS} days') RETURNING ${INVITE_COLS}`,
     [t.id, hashToken(token), e, String(name || '').trim().slice(0, 80), r, by || '']);
-    return { invite: row, token };
+    return { invite: row, token, tenant: t };
   }
-  const listInvites = (tenantId) => db.all(`SELECT id, email, name, role, created_by, created_at, expires_at, used_at, used_by, revoked_at
-    FROM platform.invites WHERE tenant_id = $1 ORDER BY id DESC LIMIT 50`, [tenantId]);
-  const revokeInvite = (id) => db.run('UPDATE platform.invites SET revoked_at = now() WHERE id = $1 AND used_at IS NULL', [id]);
+  const listInvites = (tenantId) => db.all(`SELECT ${INVITE_COLS} FROM platform.invites WHERE tenant_id = $1 ORDER BY id DESC LIMIT 50`, [tenantId]);
+  /** Withdraws an open invitation (only within the given customer, when one is given). */
+  const revokeInvite = (id, tenantId = null) => db.run('UPDATE platform.invites SET revoked_at = now() WHERE id = $1 AND used_at IS NULL AND ($2::int IS NULL OR tenant_id = $2)', [id, tenantId]);
+  /**
+   * A fresh link for an open invitation (to send it again): only the hash of the token is stored, so the
+   * old link stops working and the invitation is valid for another 14 days.
+   */
+  async function renewInvite(id, tenantId = null) {
+    const inv = await db.get('SELECT * FROM platform.invites WHERE id = $1 AND ($2::int IS NULL OR tenant_id = $2)', [id, tenantId]);
+    if (!inv) throw httpError(404, 'Invitation not found.');
+    if (inv.used_at) throw httpError(410, 'This invitation has already been used.');
+    if (inv.revoked_at) throw httpError(410, 'This invitation has been withdrawn.');
+    const token = crypto.randomBytes(24).toString('base64url');
+    const row = await db.get(`UPDATE platform.invites SET token_hash = $2, expires_at = now() + interval '${INVITE_DAYS} days', email_sent_at = NULL, email_error = NULL
+      WHERE id = $1 RETURNING ${INVITE_COLS}`, [id, hashToken(token)]);
+    return { invite: row, token, tenant: await get(inv.tenant_id, { fresh: true }) };
+  }
+  /** Remembers whether the invitation email went out. */
+  async function markInviteEmail(id, { sent, error }) {
+    return db.get(`UPDATE platform.invites SET email_sent_at = CASE WHEN $2 THEN now() ELSE email_sent_at END, email_error = $3
+      WHERE id = $1 RETURNING ${INVITE_COLS}`, [id, !!sent, sent ? null : String(error || 'Not sent').slice(0, 500)]);
+  }
 
   /** A usable invite for a token, with its customer – or an error that says why not. */
   async function inviteByToken(token) {
@@ -177,7 +223,7 @@ function createTenantsService({ db, secret, log = console.log }) {
   return {
     all, get, invalidate, create, update, remove, apiKeyOf, allowedAccounts, tenantForAccount,
     loginFor, nameTaken, setLogin, removeLogin,
-    createInvite, listInvites, revokeInvite, inviteByToken, markInviteUsed,
+    createInvite, listInvites, revokeInvite, renewInvite, markInviteEmail, inviteByToken, markInviteUsed,
   };
 }
 

@@ -103,7 +103,7 @@ async function showList() {
   $('#ad-detail').hidden = true;
   $('#ad-crumb').textContent = 'Customers';
   const body = $('#ad-table tbody');
-  body.innerHTML = '<tr><td colspan="7" class="empty-row">Loading…</td></tr>';
+  body.innerHTML = '<tr><td colspan="8" class="empty-row">Loading…</td></tr>';
   try {
     const { tenants } = await api('/admin/tenants');
     setOwnName(tenants.find((t) => t.own)?.name);
@@ -111,7 +111,8 @@ async function showList() {
     body.innerHTML = tenants.map((t) => {
       const [lbl, cls] = STATUS[t.status] || [t.status, 'neutral'];
       return `<tr class="ad-row" data-id="${t.id}">
-        <td><strong>${esc(t.name)}</strong>${t.own ? ' <span class="chip info">You</span>' : ''}<div class="muted small">Added ${esc(fmtDay(t.createdAt))}</div></td>
+        <td><strong>${esc(t.name)}</strong>${t.own ? ' <span class="chip info">You</span>' : ''}<div class="muted small">${t.contactName || t.contactEmail ? esc([t.contactName, t.contactEmail].filter(Boolean).join(' · ')) : `Added ${esc(fmtDay(t.createdAt))}`}</div></td>
+        <td>${planChip(t)}</td>
         <td><span class="chip ${cls}">${lbl}</span></td>
         <td>${t.users}</td>
         <td>${t.pendingInvites || '<span class="muted">–</span>'}</td>
@@ -124,21 +125,93 @@ async function showList() {
     $$('[data-open-app]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openApp(b.dataset.openApp); }));
     $$('.ad-row').forEach((r) => r.addEventListener('click', () => openCustomer(Number(r.dataset.id))));
   } catch (err) {
-    body.innerHTML = `<tr><td colspan="7" class="empty-row">${esc(err.message)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="8" class="empty-row">${esc(err.message)}</td></tr>`;
   }
 }
 $('[data-ad-nav="list"]').addEventListener('click', showList);
 $('#ad-back').addEventListener('click', showList);
 
-$('#ad-new').addEventListener('click', async () => {
-  const name = prompt('Name of the new customer (e.g. the company name):');
-  if (!name || !name.trim()) return;
+const planChip = (t) => (t.own ? '<span class="muted">–</span>' : t.plan === 'free' ? '<span class="chip neutral">Free</span>' : '<span class="chip ok">Paid</span>');
+
+// ---------- New customer / edit details (one form) ----------
+let custEditing = null; // the customer being edited, or null for a new one
+let custCreated = null;
+function openCustomerForm(t = null) {
+  custEditing = t;
+  const f = $('#ad-cust-form');
+  f.reset();
+  f.hidden = false;
+  $('#ad-cust-done').hidden = true;
+  $('#ad-cust-error').textContent = '';
+  $('#ad-cust-title').textContent = t ? `Edit ${t.name}` : 'New customer';
+  $('#ad-cust-submit').textContent = t ? 'Save' : 'Create customer';
+  $('#ad-cust-send-row').hidden = !!t;
+  // Your own company has no contact person or plan to set.
+  const own = !!t?.own;
+  $$('[name=contactName], [name=contactEmail]', f).forEach((i) => { i.required = !t; i.closest('label').hidden = own; });
+  $('.ad-plan', f).hidden = own;
+  if (t) {
+    f.name.value = t.name;
+    f.contactName.value = t.contactName || '';
+    f.contactEmail.value = t.contactEmail || '';
+    f.notes.value = t.notes || '';
+    $(`[name=plan][value=${t.plan === 'free' ? 'free' : 'paid'}]`, f).checked = true;
+  }
+  $('#ad-cust-dialog').showModal();
+  f.name.focus();
+}
+$('#ad-new').addEventListener('click', () => openCustomerForm(null));
+$('#ad-cust-cancel').addEventListener('click', () => $('#ad-cust-dialog').close());
+$('#ad-cust-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    name: f.name.value.trim(), contactName: f.contactName.value.trim(), contactEmail: f.contactEmail.value.trim(),
+    plan: $('[name=plan]:checked', f)?.value || 'paid', notes: f.notes.value.trim(),
+  };
+  const btn = $('#ad-cust-submit');
+  btn.disabled = true;
+  $('#ad-cust-error').textContent = '';
   try {
-    const { tenant } = await api('/admin/tenants', { body: { name: name.trim() } });
-    toast(`${tenant.name} created`);
-    openCustomer(tenant.id);
-  } catch (err) { toast(err.message, true); }
+    if (custEditing) {
+      if (custEditing.own) { delete body.contactName; delete body.contactEmail; delete body.plan; }
+      await api(`/admin/tenants/${custEditing.id}`, { method: 'PUT', body });
+      $('#ad-cust-dialog').close();
+      toast('Saved');
+      openCustomer(custEditing.id);
+      return;
+    }
+    const r = await api('/admin/tenants', { body: { ...body, sendInvite: f.sendInvite.checked } });
+    custCreated = r.tenant;
+    const inv = r.invitation;
+    f.hidden = true;
+    $('#ad-cust-done').hidden = false;
+    $('#ad-cust-done-title').textContent = `${r.tenant.name} is created`;
+    const showLink = inv && !inv.email.sent;
+    $('#ad-cust-done-linkbox').hidden = !showLink;
+    if (showLink) $('#ad-cust-done-link').value = inv.link;
+    $('#ad-cust-done-text').innerHTML = !inv ? 'No invitation was created.'
+      : inv.email.sent ? `✓ An invitation was emailed to <strong>${esc(inv.email.to)}</strong>. When ${esc((r.tenant.contactName || 'they').split(' ')[0])} has chosen a login, they can invite their colleagues under <em>Users</em>.`
+        : inv.email.skipped ? 'No email was sent. Send this link to the contact person yourself:'
+          : `<span class="error">The email could not be sent: ${esc(inv.email.error)}</span><br>Send this link to the contact person yourself:`;
+  } catch (err) {
+    $('#ad-cust-error').textContent = err.message;
+  } finally { btn.disabled = false; }
 });
+$('#ad-cust-done-copy').addEventListener('click', () => copyText($('#ad-cust-done-link')));
+$('#ad-cust-done-open').addEventListener('click', () => {
+  const t = custCreated;
+  custCreated = null;
+  $('#ad-cust-dialog').close();
+  if (t) openCustomer(t.id);
+});
+// Closed with Esc after creating: refresh the list so the new customer shows up.
+$('#ad-cust-dialog').addEventListener('close', () => { if (custCreated) { custCreated = null; if (!current) showList(); } });
+async function copyText(input) {
+  try { await navigator.clipboard.writeText(input.value); toast('Link copied'); } catch { input.select(); toast('Select the link and copy it'); }
+}
+const emailState = (i) => (!i.email ? '' : i.email_sent_at ? `<div class="muted small">Emailed ${fmt(i.email_sent_at)}</div>`
+  : i.email_error ? `<div class="small error" title="${esc(i.email_error)}">Email not sent</div>` : '');
 
 // ---------- One customer ----------
 async function openCustomer(id) {
@@ -155,7 +228,8 @@ async function openCustomer(id) {
   $('#ad-d-name').innerHTML = `${esc(t.name)} <span class="chip ${(STATUS[t.status] || [])[1] || 'neutral'}">${(STATUS[t.status] || [t.status])[0]}</span>`;
   $('#ad-d-meta').textContent = t.own
     ? `This is ${t.name}, your own company – your own copy of the app.`
-    : `Added ${fmtDay(t.createdAt)}${t.createdBy ? ' by ' + t.createdBy : ''}.`;
+    : [`${t.plan === 'free' ? 'Free' : 'Paid'} account`, [t.contactName, t.contactEmail].filter(Boolean).join(', '),
+      `added ${fmtDay(t.createdAt)}${t.createdBy ? ' by ' + t.createdBy : ''}`].filter(Boolean).join(' · ') + (t.notes ? ` · ${t.notes}` : '');
   $('#ad-d-status').textContent = t.status === 'paused' ? 'Activate' : 'Pause';
   $('#ad-d-status').hidden = t.own;
   $('#ad-danger').hidden = t.own;
@@ -182,12 +256,20 @@ async function openCustomer(id) {
       return `<tr>
         <td>${esc(i.name || i.email || '(no name)')}${i.name && i.email ? `<div class="muted small">${esc(i.email)}</div>` : ''}</td>
         <td>${i.role === 'admin' ? 'Admin' : 'User'}</td>
-        <td><span class="chip ${cls}">${lbl}</span> <span class="muted small">${open ? 'expires ' + fmtDay(i.expires_at) : ''}</span></td>
+        <td><span class="chip ${cls}">${lbl}</span> <span class="muted small">${open ? 'expires ' + fmtDay(i.expires_at) : ''}</span>${emailState(i)}</td>
         <td class="muted">${fmtDay(i.created_at)}</td>
-        <td>${open ? `<div class="actions"><button data-revoke="${i.id}" class="danger">Revoke</button></div>` : ''}</td></tr>`;
+        <td>${!i.revoked_at ? `<div class="actions">${i.email ? `<button data-resend="${i.id}">Send again</button>` : ''}${open ? `<button data-revoke="${i.id}" class="danger">Revoke</button>` : ''}</div>` : ''}</td></tr>`;
     }),
   ];
   $('#ad-people tbody').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="5" class="empty-row">No one yet – invite someone above.</td></tr>';
+  $$('[data-resend]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      const r = await api(`/admin/invites/${b.dataset.resend}/resend`, { body: {} });
+      await openCustomer(t.id);
+      showInviteResult(r);
+    } catch (err) { toast(err.message, true); b.disabled = false; }
+  }));
   $$('[data-revoke]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Revoke this invitation? The link stops working.')) return;
     try { await api(`/admin/invites/${b.dataset.revoke}`, { method: 'DELETE' }); toast('Invitation revoked'); } catch (err) { toast(err.message, true); }
@@ -266,29 +348,26 @@ $('#ad-invite-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   try {
-    const { link } = await api(`/admin/tenants/${current.tenant.id}/invites`, {
+    const r = await api(`/admin/tenants/${current.tenant.id}/invites`, {
       body: { email: f.get('email'), name: f.get('name'), role: f.get('role') },
     });
     e.target.reset();
-    const id = current.tenant.id;
-    await openCustomer(id);
-    $('#ad-invite-link').value = link;
-    $('#ad-invite-result').hidden = false;
-    $('#ad-invite-link').select();
+    await openCustomer(current.tenant.id);
+    showInviteResult(r);
   } catch (err) { toast(err.message, true); }
 });
-$('#ad-invite-copy').addEventListener('click', async () => {
-  const v = $('#ad-invite-link').value;
-  try { await navigator.clipboard.writeText(v); toast('Link copied'); } catch { $('#ad-invite-link').select(); toast('Select the link and copy it'); }
-});
+function showInviteResult(r) {
+  $('#ad-invite-link').value = r.link;
+  $('#ad-invite-status').innerHTML = r.email.sent ? `✓ Emailed to <strong>${esc(r.email.to)}</strong>. You can also send the link yourself:`
+    : r.email.skipped ? '<strong>Send this link to the person</strong> (email, LinkedIn, Slack …):'
+      : `<span class="error">The email could not be sent: ${esc(r.email.error)}</span> Send this link yourself:`;
+  $('#ad-invite-result').hidden = false;
+  if (r.email.sent) toast(`Invitation emailed to ${r.email.to}`);
+}
+$('#ad-invite-copy').addEventListener('click', () => copyText($('#ad-invite-link')));
 
 $('#ad-d-open').addEventListener('click', () => openApp(current.tenant.id));
-$('#ad-d-rename').addEventListener('click', async () => {
-  const name = prompt('New name:', current.tenant.name);
-  if (!name || !name.trim() || name.trim() === current.tenant.name) return;
-  try { await api(`/admin/tenants/${current.tenant.id}`, { method: 'PUT', body: { name: name.trim() } }); toast('Renamed'); } catch (err) { toast(err.message, true); }
-  openCustomer(current.tenant.id);
-});
+$('#ad-d-edit').addEventListener('click', () => openCustomerForm(current.tenant));
 $('#ad-d-status').addEventListener('click', async () => {
   const t = current.tenant;
   const pause = t.status !== 'paused';

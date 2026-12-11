@@ -323,7 +323,16 @@
               <h1>Users</h1>
               <p class="muted" id="users-count">People who can log in and send messages.</p>
             </div>
-            <button id="new-user" class="primary">+ New user</button>
+            <div class="actions"><button id="invite-user" class="primary">+ Invite by email</button><button id="new-user">Add with password</button></div>
+          </div>
+          <div id="invites-box" class="ad-section" hidden>
+            <h2 class="small-h">Waiting for them to accept</h2>
+            <div class="table-wrap">
+              <table class="grid" id="invites-table">
+                <thead><tr><th>Invited</th><th>Role</th><th>Status</th><th>By</th><th></th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
           </div>
           <div class="table-wrap">
             <table class="grid" id="users-table">
@@ -331,7 +340,7 @@
               <tbody></tbody>
             </table>
           </div>
-          <p class="small muted" style="margin-top:10px"><strong>Users</strong> can use the tasks and send messages. <strong>Admins</strong> can also manage sources, configuration and users. Accounts marked <em>Fixed</em> are defined in Vercel (APP_USERS) and are changed there.</p>
+          <p class="small muted" style="margin-top:10px"><strong>Invite by email</strong> sends a personal link: the person picks their own login name and password, then connects their LinkedIn. <strong>Users</strong> can use the tasks and send messages. <strong>Admins</strong> can also manage sources, configuration and users. Accounts marked <em>Fixed</em> are defined in Vercel (APP_USERS) and are changed there.</p>
         </section>
       </div>
     </main>

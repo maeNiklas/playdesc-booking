@@ -3,10 +3,11 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { createApp } = require('../src/app');
 const { makeContextFactory } = require('../src/config');
+const { createMailer } = require('../src/email');
 
-async function startServer() {
+async function startServer({ mailer = createMailer({ mock: true, log: () => {} }) } = {}) {
   const getCtx = makeContextFactory({ mock: true, pgliteDir: '', sessionSecret: 's', missingLinkup: [], inviteExpiryDays: 30 });
-  const app = createApp({ getCtx, users: [{ name: 'Niklas', password: 'adminpass' }, { name: 'Lisa', password: 'lisapass' }], sessionSecret: 's', serveStatic: false });
+  const app = createApp({ getCtx, users: [{ name: 'Niklas', password: 'adminpass' }, { name: 'Lisa', password: 'lisapass' }], sessionSecret: 's', serveStatic: false, mailer });
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, r));
   const base = `http://localhost:${server.address().port}`;
@@ -19,7 +20,7 @@ async function startServer() {
     return { status: r.status, cookie: (r.headers.get('set-cookie') || '').split(';')[0], body: await r.json() };
   };
   const login = async (name, password) => (await call('/api/login', { body: { name, password } })).cookie;
-  return { server, call, login, getCtx };
+  return { server, call, login, getCtx, mailer, base };
 }
 
 test('only the platform admin can manage customers', async () => {
@@ -251,4 +252,94 @@ test('the first customer is Mindwile; more customers can be added', async () => 
     assert.deepEqual(tenants.map((t) => [t.name, t.own]), [['Mindwile', true], ['Kund Ett', false], ['Kund Två', false]]);
     assert.equal((await call('/api/admin/tenants', { cookie: niklas, body: { name: 'kund ett' } })).status, 409);
   } finally { server.close(); }
+});
+
+test('new customer form: free/paid, the contact gets an email, and the customer invites its own colleagues', async () => {
+  const { server, call, login, mailer } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    assert.equal((await call('/api/admin/tenants', { cookie: niklas, body: { name: 'Bad Plan AB', plan: 'gold' } })).status, 400);
+    assert.equal((await call('/api/admin/tenants', { cookie: niklas, body: { name: 'Bad Mail AB', contactEmail: 'nope' } })).status, 400);
+
+    const r = await call('/api/admin/tenants', { cookie: niklas, body: { name: 'Acme AB', plan: 'free', contactName: 'Anna Berg', contactEmail: 'Anna@Acme.se', notes: 'Trial' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.tenant.plan, 'free');
+    assert.equal(r.body.tenant.contactEmail, 'anna@acme.se');
+    assert.equal(r.body.invitation.email.sent, true);
+    assert.equal(r.body.invitation.invite.role, 'admin');
+    assert.ok(r.body.invitation.invite.email_sent_at);
+    const mail = mailer.outbox.at(-1);
+    assert.equal(mail.to, 'anna@acme.se');
+    assert.match(mail.subject, /Your playdesc account for Acme AB is ready/);
+    assert.match(mail.text, /Hi Anna,/);
+    const token = mail.text.match(/\?invite=([\w-]+)/)[1];
+    assert.ok(mail.html.includes(`?invite=${token}`));
+
+    // Anna accepts and becomes Acme's admin.
+    const acc = await call(`/api/invite/${token}`, { body: { name: 'Anna', password: 'annapass1' } });
+    assert.equal(acc.status, 200);
+    const anna = await login('Anna', 'annapass1');
+
+    // Anna invites a colleague by email.
+    const inv = await call('/api/invites', { cookie: anna, body: { email: 'bo@acme.se', name: 'Bo Ek', role: 'user' } });
+    assert.equal(inv.status, 200);
+    assert.equal(inv.body.email.sent, true);
+    const boMail = mailer.outbox.at(-1);
+    assert.equal(boMail.to, 'bo@acme.se');
+    assert.match(boMail.subject, /Anna invited you to Acme AB on playdesc/);
+    assert.equal((await call('/api/invites', { cookie: anna, body: { email: 'bo@acme.se' } })).status, 409);
+    assert.equal((await call('/api/invites', { cookie: anna })).body.invites.length, 1);
+
+    // Send again: new link, the old one stops working.
+    const oldToken = boMail.text.match(/\?invite=([\w-]+)/)[1];
+    assert.equal((await call(`/api/invites/${inv.body.invite.id}/resend`, { cookie: anna, body: {} })).status, 200);
+    const newToken = mailer.outbox.at(-1).text.match(/\?invite=([\w-]+)/)[1];
+    assert.notEqual(newToken, oldToken);
+    assert.equal((await call(`/api/invite/${oldToken}`)).status, 404);
+    assert.equal((await call(`/api/invite/${newToken}`)).status, 200);
+
+    // Other customers can't touch Acme's invitations; Acme's invitation lands in Acme.
+    assert.equal((await call(`/api/invites/${inv.body.invite.id}`, { cookie: niklas, method: 'DELETE' })).status, 404);
+    await call(`/api/invite/${newToken}`, { body: { name: 'Bo', password: 'bopass123' } });
+    const bo = await login('Bo', 'bopass123');
+    assert.equal((await call('/api/me', { cookie: bo })).body.customer?.name ?? (await call('/api/me', { cookie: bo })).body.tenant?.name, 'Acme AB');
+    // A plain user can't invite.
+    assert.equal((await call('/api/invites', { cookie: bo, body: { email: 'x@acme.se' } })).status, 403);
+
+    // Revoke.
+    const inv2 = await call('/api/invites', { cookie: anna, body: { email: 'cia@acme.se' } });
+    assert.equal((await call(`/api/invites/${inv2.body.invite.id}`, { cookie: anna, method: 'DELETE' })).status, 200);
+    assert.equal((await call('/api/invites', { cookie: anna })).body.invites.length, 0);
+
+    // The plan can be changed.
+    assert.equal((await call(`/api/admin/tenants/${r.body.tenant.id}`, { cookie: niklas, method: 'PUT', body: { plan: 'paid' } })).body.tenant.plan, 'paid');
+  } finally { server.close(); }
+});
+
+test('without an email service the customer is still created and the link can be copied', async () => {
+  const { server, call, login } = await startServer({ mailer: createMailer({}) });
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const r = await call('/api/admin/tenants', { cookie: niklas, body: { name: 'NoMail AB', plan: 'paid', contactName: 'Eva', contactEmail: 'eva@nomail.se' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.emailConfigured, false);
+    assert.equal(r.body.invitation.email.sent, false);
+    assert.match(r.body.invitation.email.error, /RESEND_API_KEY/);
+    assert.match(r.body.invitation.link, /\?invite=/);
+    const detail = await call(`/api/admin/tenants/${r.body.tenant.id}`, { cookie: niklas });
+    assert.match(detail.body.invites[0].email_error, /RESEND_API_KEY/);
+  } finally { server.close(); }
+});
+
+test('the invitation email is sent through Resend with the API key', async () => {
+  const sent = [];
+  const fetchImpl = async (url, opts) => { sent.push({ url, opts }); return { ok: true, json: async () => ({ id: 'em_1' }) }; };
+  const m = createMailer({ apiKey: 're_test', from: 'playdesc <hello@playdesc.com>', fetchImpl });
+  const r = await m.send({ to: 'a@b.se', subject: 'S', html: '<p>x</p>', text: 'x' });
+  assert.deepEqual(r, { sent: true, id: 'em_1' });
+  assert.equal(sent[0].url, 'https://api.resend.com/emails');
+  assert.equal(sent[0].opts.headers.authorization, 'Bearer re_test');
+  assert.deepEqual(JSON.parse(sent[0].opts.body).to, ['a@b.se']);
+  const bad = createMailer({ apiKey: 'k', fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({ message: 'Domain not verified' }) }) });
+  assert.match((await bad.send({ to: 'a@b.se', subject: 'S', text: 'x' })).error, /Domain not verified/);
 });

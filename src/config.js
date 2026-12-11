@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { openDb, ensureTenantSchema } = require('./db');
 const { createTenantsService, scopeLinkup } = require('./tenants');
+const { createMailer } = require('./email');
 const { httpError } = require('./outreach');
 const { createLinkupClient, createMockClient } = require('./linkup');
 const { createOutreachService } = require('./outreach');
@@ -59,6 +60,9 @@ function readConfig(env = process.env) {
     pgliteDir: env.PGLITE_DIR ?? path.join(__dirname, '..', 'data', 'pglite'),
     apiKey: env.LINKUP_API_KEY, accountId: env.LINKUP_ACCOUNT_ID, missingLinkup,
     inviteExpiryDays: Number(env.INVITE_EXPIRY_DAYS) || 30,
+    // Invitation emails (Resend). APP_URL is the address used in the links (default: the request's host).
+    mailer: createMailer({ apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM, mock }),
+    appUrl: (env.APP_URL || '').replace(/\/+$/, ''),
   };
 }
 
