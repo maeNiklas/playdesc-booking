@@ -18,7 +18,7 @@
     <form id="login-form" class="login-card">
       <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"></div>
       <h1>Log in</h1>
-      <p class="muted">Send LinkedIn messages to people you've booked meetings with.</p>
+      <p class="muted">Find the people worth contacting today and send them a LinkedIn message.</p>
       <label>Name <input name="name" autocomplete="username" required></label>
       <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
       <button type="submit" class="primary block">Log in</button>
@@ -243,18 +243,18 @@
             <summary><strong>What is sent</strong> and how the receiver verifies it comes from playdesc</summary>
             <p class="small">One <code>POST</code> request with <code>Content-Type: application/json</code> per new connection:</p>
             <pre class="code">{
-        ": "new_contact",
-        : false,
-        ct": {
-        e": "Anna Smith",
-        _title": "CEO at Example Inc",
-        file_url": "https://www.linkedin.com/in/anna-smith",
-        file_picture": "https://media.licdn.com/…"
-        
-        din_account": { "id": "6b07ed63…", "name": "niklas@…" },
-        e": "detected",
-        ted_at": "2026-12-01T13:27:00.000Z"
-        
+  "event": "new_contact",
+  "test": false,
+  "contact": {
+    "name": "Anna Smith",
+    "job_title": "CEO at Example Inc",
+    "profile_url": "https://www.linkedin.com/in/anna-smith",
+    "profile_picture": "https://media.licdn.com/…"
+  },
+  "linkedin_account": { "id": "6b07ed63…", "name": "niklas@…" },
+  "source": "detected",
+  "detected_at": "2026-12-01T13:27:00.000Z"
+}</pre>
             <p class="small"><code>source</code> is <code>accepted_invitation</code> when the person accepted an invite from the main account, otherwise <code>detected</code>. Test requests have <code>"test": true</code>.</p>
             <p class="small"><strong>Signature:</strong> the <code>X-Playdesc-Signature: v1=&lt;hex&gt;</code> header is an HMAC-SHA256 using the webhook's secret key over <code>&lt;X-Playdesc-Timestamp&gt;.&lt;raw body&gt;</code>. Verifying it is optional but recommended.</p>
             <p class="small"><strong>Retries:</strong> if the receiver doesn't respond with 2xx within 8 seconds, new attempts are made after 1, 5, 30, 120 and 720 minutes (6 attempts in total). Retries run when New Contacts fetches new connections and during the daily check.</p>
