@@ -84,7 +84,7 @@ function createTenantsService({ db, secret, log = console.log }) {
     }
     if (b.status !== undefined) {
       if (!['active', 'paused'].includes(b.status)) throw httpError(400, 'Invalid status.');
-      if (t.id === 1 && b.status !== 'active') throw httpError(400, "playdesc's own account can't be paused.");
+      if (t.id === 1 && b.status !== 'active') throw httpError(400, "Your own company's account can't be paused.");
       await db.run('UPDATE platform.tenants SET status = $1 WHERE id = $2', [b.status, t.id]);
     }
     if (b.linkupApiKey !== undefined) {
@@ -119,7 +119,7 @@ function createTenantsService({ db, secret, log = console.log }) {
   async function remove(id, confirmName) {
     const t = await get(id, { fresh: true });
     if (!t) throw httpError(404, 'Customer not found.');
-    if (t.id === 1 || t.schema_name === 'public') throw httpError(400, "playdesc's own account can't be deleted.");
+    if (t.id === 1 || t.schema_name === 'public') throw httpError(400, "Your own company's account can't be deleted.");
     if (String(confirmName || '').trim() !== t.name) throw httpError(400, 'Type the exact customer name to confirm.');
     if (!/^t_[0-9]+$/.test(t.schema_name)) throw httpError(500, 'Unexpected schema name.');
     await db.run(`DROP SCHEMA IF EXISTS "${t.schema_name}" CASCADE`);

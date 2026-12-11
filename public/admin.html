@@ -43,7 +43,7 @@
         <div class="nav-section">Admin</div>
         <button data-ad-nav="list" class="active"><span class="sq c-ink">C</span>Customers</button>
         <div class="nav-section">Apps</div>
-        <button data-ad-open="1"><span class="sq c-sky">P</span>Open playdesc's app</button>
+        <button data-ad-open="1"><span class="sq c-sky" id="ad-own-sq">M</span><span id="ad-own-label">Open my company's app</span></button>
       </nav>
       <div class="sidebar-foot">
         <div class="me"><span class="avatar sm" id="ad-avatar"></span><span id="ad-name"></span></div>
@@ -109,7 +109,7 @@
             <div class="panel">
               <h2>AI</h2>
               <p id="ad-d-ai" class="small"></p>
-              <p class="muted small">The customer can add its own Claude or OpenAI key under Settings in its app. Without one it uses playdesc's key (the key is never shown to the customer).</p>
+              <p class="muted small">The customer can add its own Claude or OpenAI key under Settings in its app. Without one it uses <span class="ad-own-name">your company</span>'s AI key from Settings (the key is never shown to the customer).</p>
             </div>
           </div>
 
@@ -134,7 +134,7 @@
             </form>
             <details class="ad-key">
               <summary>Own LinkupAPI key <span id="ad-key-state" class="chip neutral"></span></summary>
-              <p class="muted small">Only needed if the customer's LinkedIn accounts are connected in a different LinkupAPI workspace than playdesc's. The key is stored encrypted and is never shown again.</p>
+              <p class="muted small">Only needed if the customer's LinkedIn accounts are connected in a different LinkupAPI workspace than yours. The key is stored encrypted and is never shown again.</p>
               <form id="ad-key-form" class="secret-box">
                 <input name="key" type="password" autocomplete="off" placeholder="Paste the customer's LinkupAPI key">
                 <button type="submit">Save key</button>

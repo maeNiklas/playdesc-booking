@@ -280,6 +280,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       name: req.user, role: req.account.role, canChangePassword: !req.account.fixed,
       customer: { id: req.tenant.id, name: req.tenant.name }, platformAdmin: req.account.platformAdmin,
       linkedin: { accounts: myLinkedin, needsConnect: !myLinkedin.length && !viewingCustomer },
+      home: req.account.platformAdmin ? { id: 1, name: ((await (await getCtx.root()).tenants.get(1)) || {}).name || '' } : null,
       mock: !!linkup.mock, inviteNoteMax: INVITE_NOTE_MAX, webhook: webhook ? { url: webhook.value, since: webhook.updated_at } : null,
     });
   }));

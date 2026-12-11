@@ -497,7 +497,9 @@ async function openDb({ url, pgliteDir } = {}) {
   if (n === 0) await seedTemplates(db);
   // Platform: the existing data in "public" is the first customer (playdesc's own).
   for (const stmt of PLATFORM_SCHEMA.split(';').map((s) => s.trim()).filter(Boolean)) await db.run(stmt);
-  await db.run("INSERT INTO platform.tenants (id, name, schema_name, schema_version) VALUES (1, 'playdesc', 'public', $1) ON CONFLICT (id) DO UPDATE SET schema_version = EXCLUDED.schema_version", [SCHEMA_VERSION]);
+  await db.run("INSERT INTO platform.tenants (id, name, schema_name, schema_version) VALUES (1, 'Mindwile', 'public', $1) ON CONFLICT (id) DO UPDATE SET schema_version = EXCLUDED.schema_version", [SCHEMA_VERSION]);
+  // The first customer was called "playdesc" at first; it is Mindwile (renaming it in the admin later sticks).
+  await db.run("UPDATE platform.tenants SET name = 'Mindwile' WHERE id = 1 AND name = 'playdesc'");
   await db.run("SELECT setval(pg_get_serial_sequence('platform.tenants', 'id'), GREATEST((SELECT MAX(id) FROM platform.tenants), 1))");
   await db.run('INSERT INTO platform.logins (name_lower, tenant_id, user_id) SELECT lower(name), 1, id FROM public.users ON CONFLICT (name_lower) DO NOTHING');
   return db;

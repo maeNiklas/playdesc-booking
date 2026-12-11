@@ -86,6 +86,16 @@ function linkedinCell(t) {
   return `${t.accountIds.length} ${t.accountIds.length === 1 ? 'account' : 'accounts'}${t.ownLinkupKey ? ' <span class="chip neutral">Own key</span>' : ''}`;
 }
 
+/** Your own company (customer 1) – its name is used in a few labels. */
+let ownName = '';
+function setOwnName(name) {
+  if (!name) return;
+  ownName = name;
+  $('#ad-own-label').textContent = `Open ${name}'s app`;
+  $('#ad-own-sq').textContent = name.slice(0, 1).toUpperCase();
+  $$('.ad-own-name').forEach((el) => (el.textContent = name));
+}
+
 async function showList() {
   current = null;
   history.replaceState(null, '', '/admin');
@@ -96,6 +106,7 @@ async function showList() {
   body.innerHTML = '<tr><td colspan="7" class="empty-row">Loading…</td></tr>';
   try {
     const { tenants } = await api('/admin/tenants');
+    setOwnName(tenants.find((t) => t.own)?.name);
     $('#ad-count').textContent = `${tenants.length} ${tenants.length === 1 ? 'customer' : 'customers'}. Each has its own copy of the app: its own users, Context, contacts, LinkedIn accounts and settings.`;
     body.innerHTML = tenants.map((t) => {
       const [lbl, cls] = STATUS[t.status] || [t.status, 'neutral'];
@@ -139,10 +150,11 @@ async function openCustomer(id) {
   try { d = await api(`/admin/tenants/${id}`); } catch (err) { toast(err.message, true); showList(); return; }
   current = d;
   const t = d.tenant;
+  if (t.own) setOwnName(t.name);
   $('#ad-crumb').textContent = t.name;
   $('#ad-d-name').innerHTML = `${esc(t.name)} <span class="chip ${(STATUS[t.status] || [])[1] || 'neutral'}">${(STATUS[t.status] || [t.status])[0]}</span>`;
   $('#ad-d-meta').textContent = t.own
-    ? 'This is playdesc itself – your own copy of the app.'
+    ? `This is ${t.name}, your own company – your own copy of the app.`
     : `Added ${fmtDay(t.createdAt)}${t.createdBy ? ' by ' + t.createdBy : ''}.`;
   $('#ad-d-status').textContent = t.status === 'paused' ? 'Activate' : 'Pause';
   $('#ad-d-status').hidden = t.own;
@@ -151,8 +163,8 @@ async function openCustomer(id) {
   // AI
   $('#ad-d-ai').innerHTML = !d.ai ? '<span class="chip bad">Unknown</span>'
     : d.ai.own ? '<span class="chip ok">Own key</span> The customer uses its own AI key.'
-      : d.ai.shared ? '<span class="chip info">playdesc\'s key</span> The customer uses playdesc\'s AI key.'
-        : '<span class="chip warn">No key</span> No AI key – add one in playdesc\'s Settings or in the customer\'s app.';
+      : d.ai.shared ? `<span class="chip info">Shared key</span> The customer uses ${esc(ownName || 'your company')}'s AI key.`
+        : `<span class="chip warn">No key</span> No AI key – add one in ${esc(ownName || 'your company')}'s Settings or in the customer's app.`;
 
   // People: users and invitations
   const now = Date.now();
@@ -190,7 +202,7 @@ function renderLinkedin(d) {
   const all = t.accountIds == null;
   $('#ad-li-all-row').hidden = !t.own;
   $('#ad-li-form').elements.all.checked = all;
-  $('#ad-key-state').textContent = t.ownLinkupKey ? 'Set' : 'Not set – uses playdesc\'s';
+  $('#ad-key-state').textContent = t.ownLinkupKey ? 'Set' : 'Not set – uses the default key';
   $('#ad-key-clear').hidden = !t.ownLinkupKey;
   $('#ad-li-error').textContent = d.accountsError || '';
   if (!d.accounts.length) {
@@ -242,7 +254,7 @@ $('#ad-key-form').addEventListener('submit', async (e) => {
   } catch (err) { toast(err.message, true); }
 });
 $('#ad-key-clear').addEventListener('click', async () => {
-  if (!confirm('Remove the customer\'s own LinkupAPI key? It will use playdesc\'s key instead.')) return;
+  if (!confirm('Remove the customer\'s own LinkupAPI key? It will use the default key instead.')) return;
   try {
     await api(`/admin/tenants/${current.tenant.id}`, { method: 'PUT', body: { linkupApiKey: '' } });
     toast('Key removed');

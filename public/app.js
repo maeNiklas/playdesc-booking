@@ -506,6 +506,7 @@ function showV3() {
   $$('#v3-view .platform-only').forEach((el) => (el.hidden = !state.me.platformAdmin));
   $('#cust-banner').hidden = !viewingOther;
   $('#cust-banner-name').textContent = cust.name;
+  $('#cust-home-name').textContent = state.me.home?.name || 'my company';
   if (state.shownCustomer !== undefined && state.shownCustomer !== cust.id) {
     try { sessionStorage.clear(); } catch { /* ignoreras */ }
   }

@@ -48,7 +48,7 @@ test('a customer is its own copy: invite, own users, own data, own LinkedIn acco
     assert.equal(put.status, 200);
     const detail = (await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas })).body;
     assert.deepEqual(detail.accounts.find((a) => a.id === 'mock-account-2').usedBy, ['Acme AB']);
-    assert.deepEqual(detail.accounts.find((a) => a.id === 'mock-account').usedBy, ['playdesc (all other accounts)']);
+    assert.deepEqual(detail.accounts.find((a) => a.id === 'mock-account').usedBy, ['Mindwile (all other accounts)']);
 
     // Invite → accept → logged in to Acme
     const inv = (await call(`/api/admin/tenants/${tenant.id}/invites`, { cookie: niklas, body: { email: 'anna@acme.se', role: 'admin' } })).body;
@@ -112,7 +112,7 @@ test('a customer is its own copy: invite, own users, own data, own LinkedIn acco
     assert.equal((await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas, method: 'DELETE', body: { confirm: 'Acme AB' } })).status, 200);
     assert.equal((await call('/api/me', { cookie: anna })).status, 401);
     assert.equal((await call('/api/login', { body: { name: 'anna@acme.se', password: 'annapass1' } })).status, 401);
-    assert.equal((await call('/api/admin/tenants/1', { cookie: niklas, method: 'DELETE', body: { confirm: 'playdesc' } })).status, 400);
+    assert.equal((await call('/api/admin/tenants/1', { cookie: niklas, method: 'DELETE', body: { confirm: 'Mindwile' } })).status, 400);
   } finally { server.close(); }
 });
 
@@ -153,7 +153,7 @@ test('the daily run covers every active customer', async () => {
     const r = await fetch(`${base}/api/cron/process`, { headers: { authorization: 'Bearer c' } });
     assert.equal(r.status, 200);
     const body = await r.json();
-    assert.deepEqual(Object.keys(body.customers).sort(), ['Gamma', 'playdesc']);
+    assert.deepEqual(Object.keys(body.customers).sort(), ['Gamma', 'Mindwile']);
     for (const v of Object.values(body.customers)) assert.equal(v.error, undefined);
   } finally { server.close(); }
 });
@@ -235,5 +235,20 @@ test('users can pick an already connected account once; LinkupAPI callback also 
     // Only admins unlink
     assert.equal((await call(`/api/linkedin/owners/${me.linkedin.accounts[0].id}`, { cookie: niklas, method: 'DELETE' })).status, 200);
     assert.equal((await call('/api/me', { cookie: lisa })).body.linkedin.needsConnect, true);
+  } finally { server.close(); }
+});
+
+test('the first customer is Mindwile; more customers can be added', async () => {
+  const { server, call, login } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const me = (await call('/api/me', { cookie: niklas })).body;
+    assert.deepEqual(me.customer, { id: 1, name: 'Mindwile' });
+    assert.deepEqual(me.home, { id: 1, name: 'Mindwile' });
+    await call('/api/admin/tenants', { cookie: niklas, body: { name: 'Kund Ett' } });
+    await call('/api/admin/tenants', { cookie: niklas, body: { name: 'Kund Två' } });
+    const { tenants } = (await call('/api/admin/tenants', { cookie: niklas })).body;
+    assert.deepEqual(tenants.map((t) => [t.name, t.own]), [['Mindwile', true], ['Kund Ett', false], ['Kund Två', false]]);
+    assert.equal((await call('/api/admin/tenants', { cookie: niklas, body: { name: 'kund ett' } })).status, 409);
   } finally { server.close(); }
 });
