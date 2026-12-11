@@ -68,11 +68,28 @@ function createTenantsService({ db, secret, log = console.log }) {
     return { has: (a) => !taken.has(a), all: true };
   }
 
-  /** The customer a LinkedIn account belongs to (for incoming LinkupAPI webhooks). */
+  /** The customer a LinkedIn account belongs to (for incoming LinkupAPI webhooks). Null when no one has it. */
   async function tenantForAccount(accountId) {
     const rows = await all();
     return rows.find((t) => Array.isArray(t.account_ids) && t.account_ids.includes(accountId))
-      || rows.find((t) => t.account_ids == null) || null;
+      || rows.find((t) => t.account_ids == null) || null; // only before the old default is pinned
+  }
+
+  /**
+   * Gives a customer that still has "every account no one else has" (the old default for your own company)
+   * an explicit list of the accounts it has right now. From then on, accounts are only ever added to a
+   * customer when one of its people connects it, or when you move it in admin – so customers never mix.
+   */
+  async function pinAccounts(t, accountIdsOnKey, defaultAccountId = null) {
+    if (Array.isArray(t.account_ids)) return t;
+    const allowed = await allowedAccounts(t);
+    const ids = accountIdsOnKey.filter((a) => allowed.has(a));
+    const main = t.main_account_id && ids.includes(t.main_account_id) ? t.main_account_id
+      : defaultAccountId && ids.includes(defaultAccountId) ? defaultAccountId : ids[0] || null;
+    await db.run('UPDATE platform.tenants SET account_ids = $1::jsonb, main_account_id = $2 WHERE id = $3 AND account_ids IS NULL', [JSON.stringify(ids), main, t.id]);
+    invalidate();
+    log(`LinkedIn accounts pinned for ${t.name}: ${ids.length}`);
+    return get(t.id, { fresh: true });
   }
 
   async function create({ name, by, ...details }) {
@@ -122,7 +139,7 @@ function createTenantsService({ db, secret, log = console.log }) {
     if (b.accountIds !== undefined) {
       let ids = b.accountIds;
       if (ids === null) {
-        if (t.id !== 1) throw httpError(400, 'Pick the LinkedIn accounts this customer may use.');
+        throw httpError(400, 'Pick the LinkedIn accounts this customer may use.');
       } else {
         if (!Array.isArray(ids) || ids.some((x) => typeof x !== 'string' || x.length > 100)) throw httpError(400, 'Invalid account list.');
         ids = [...new Set(ids)];
@@ -131,7 +148,17 @@ function createTenantsService({ db, secret, log = console.log }) {
           if (unknown.length) throw httpError(400, `Unknown LinkedIn account: ${unknown.join(', ')}`);
         }
       }
-      await db.run('UPDATE platform.tenants SET account_ids = $1::jsonb WHERE id = $2', [ids === null ? null : JSON.stringify(ids), t.id]);
+      await db.run('UPDATE platform.tenants SET account_ids = $1::jsonb WHERE id = $2', [JSON.stringify(ids), t.id]);
+      // An account belongs to one customer only: giving it to this one takes it from any other on the same key.
+      for (const o of await all({ fresh: true })) {
+        if (o.id === t.id || !Array.isArray(o.account_ids) || !!o.linkup_api_key !== !!t.linkup_api_key) continue;
+        if (o.linkup_api_key && apiKeyOf(o) !== apiKeyOf(t)) continue;
+        const keep = o.account_ids.filter((a) => !ids.includes(a));
+        if (keep.length === o.account_ids.length) continue;
+        const main = keep.includes(o.main_account_id) ? o.main_account_id : keep[0] || null;
+        await db.run('UPDATE platform.tenants SET account_ids = $1::jsonb, main_account_id = $2 WHERE id = $3', [JSON.stringify(keep), main, o.id]);
+        log(`LinkedIn account moved from ${o.name} to ${t.name}`);
+      }
       const main = b.mainAccountId !== undefined ? b.mainAccountId : t.main_account_id;
       if (ids && main && !ids.includes(main)) b.mainAccountId = ids[0] || null;
     }
@@ -221,7 +248,7 @@ function createTenantsService({ db, secret, log = console.log }) {
   }
 
   return {
-    all, get, invalidate, create, update, remove, apiKeyOf, allowedAccounts, tenantForAccount,
+    all, get, invalidate, create, update, remove, apiKeyOf, allowedAccounts, tenantForAccount, pinAccounts,
     loginFor, nameTaken, setLogin, removeLogin,
     createInvite, listInvites, revokeInvite, renewInvite, markInviteEmail, inviteByToken, markInviteUsed,
   };

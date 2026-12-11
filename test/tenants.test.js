@@ -49,7 +49,7 @@ test('a customer is its own copy: invite, own users, own data, own LinkedIn acco
     assert.equal(put.status, 200);
     const detail = (await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas })).body;
     assert.deepEqual(detail.accounts.find((a) => a.id === 'mock-account-2').usedBy, ['Acme AB']);
-    assert.deepEqual(detail.accounts.find((a) => a.id === 'mock-account').usedBy, ['Mindwile (all other accounts)']);
+    assert.deepEqual(detail.accounts.find((a) => a.id === 'mock-account').usedBy, ['Mindwile']);
 
     // Invite → accept → logged in to Acme
     const inv = (await call(`/api/admin/tenants/${tenant.id}/invites`, { cookie: niklas, body: { email: 'anna@acme.se', role: 'admin' } })).body;
@@ -361,4 +361,39 @@ test('the invitation email is sent through Resend with the API key', async () =>
   assert.deepEqual(JSON.parse(sent[0].opts.body).to, ['a@b.se']);
   const bad = createMailer({ apiKey: 'k', fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({ message: 'Domain not verified' }) }) });
   assert.match((await bad.send({ to: 'a@b.se', subject: 'S', text: 'x' })).error, /Domain not verified/);
+});
+
+test('LinkedIn accounts never mix between customers', async () => {
+  const { server, call, login, getCtx } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const root = await getCtx.root();
+    // Mindwile's old "every account no one else has" is pinned to an explicit list.
+    await call('/api/me', { cookie: niklas });
+    const mw = await root.tenants.get(1, { fresh: true });
+    assert.ok(Array.isArray(mw.account_ids));
+    assert.deepEqual([...mw.account_ids].sort(), ['mock-account', 'mock-account-2']);
+
+    // Kevin Co gets an account: it moves away from Mindwile, it's not shared.
+    const { tenant } = (await call('/api/admin/tenants', { cookie: niklas, body: { name: 'Kevin Co' } })).body;
+    await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas, method: 'PUT', body: { accountIds: ['mock-account-2'], mainAccountId: 'mock-account-2' } });
+    assert.deepEqual((await root.tenants.get(1, { fresh: true })).account_ids, ['mock-account']);
+    assert.deepEqual((await root.tenants.get(tenant.id, { fresh: true })).account_ids, ['mock-account-2']);
+
+    // A new account on the key that no one has connected through the app belongs to no one.
+    // "Everything" can no longer be chosen.
+    assert.equal((await call('/api/admin/tenants/1', { cookie: niklas, method: 'PUT', body: { accountIds: null } })).status, 400);
+
+    // Kevin Co can't use Mindwile's account and vice versa.
+    const ctxK = await getCtx(tenant.id);
+    await assert.rejects(ctxK.linkup.getProfile('mock-account', 'https://www.linkedin.com/in/x'), /isn't connected to this account/);
+    const ctxM = await getCtx(1);
+    await assert.rejects(ctxM.linkup.getProfile('mock-account-2', 'https://www.linkedin.com/in/x'), /isn't connected to this account/);
+    const ids = async (c) => (await c.linkup.listAccounts()).items.map((a) => a.account_id);
+    assert.deepEqual(await ids(ctxK), ['mock-account-2']);
+    assert.deepEqual(await ids(ctxM), ['mock-account']);
+
+    // Events for an account no customer has are ignored, not given to Mindwile.
+    assert.equal((await root.tenants.tenantForAccount('someone-elses-account')), null);
+  } finally { server.close(); }
 });

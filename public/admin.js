@@ -281,8 +281,8 @@ async function openCustomer(id) {
 
 function renderLinkedin(d) {
   const t = d.tenant;
-  const all = t.accountIds == null;
-  $('#ad-li-all-row').hidden = !t.own;
+  const all = false; // every customer has its own explicit list of accounts
+  $('#ad-li-all-row').hidden = true;
   $('#ad-li-form').elements.all.checked = all;
   $('#ad-key-state').textContent = t.ownLinkupKey ? 'Set' : 'Not set – uses the default key';
   $('#ad-key-clear').hidden = !t.ownLinkupKey;
@@ -345,7 +345,7 @@ $('#ad-li-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const t = current.tenant;
   const f = e.target;
-  const all = t.own && f.elements.all.checked;
+  const all = false;
   const accountIds = all ? null : $$('input[name=acc]:checked', f).map((i) => i.value);
   const main = $('input[name=main]:checked', f)?.value || null;
   const mainAccountId = all ? main : (accountIds.includes(main) ? main : accountIds[0] || null);

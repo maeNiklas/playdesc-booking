@@ -28,6 +28,8 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     // The LinkedIn account decides which customer the event belongs to.
     const { tenants } = await getCtx.root();
     const owner = payload.account_id ? await tenants.tenantForAccount(payload.account_id) : null;
+    // An account no customer has: never hand its events to someone else.
+    if (payload.account_id && !owner) return res.json({ ignored: 'unknown account' });
     const { db, outreach } = await getCtx(owner ? owner.id : 1);
     const secret = (await db.get("SELECT value FROM settings WHERE key = 'webhook_secret'"))?.value;
     if (!verifyWebhookSignature(secret, req.headers, raw)) return res.status(401).json({ error: 'Invalid signature' });
@@ -748,8 +750,17 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ tenant: publicTenant(t), invitation, emailConfigured: mailer.configured });
   }));
 
+  // Customers still on the old "every account" setting get an explicit list first, so moving or
+  // showing accounts always works on fixed lists that can't overlap.
+  const pinLegacyTenants = async (tenants) => {
+    for (const o of await tenants.all()) {
+      if (!Array.isArray(o.account_ids)) await getCtx(o.id).catch(() => {});
+    }
+  };
+
   app.get('/api/admin/tenants/:id', requirePlatformAdmin, wrap(async (req, res) => {
     const { tenants } = await getCtx.root();
+    await pinLegacyTenants(tenants);
     const t = await tenants.get(toId(req.params.id), { fresh: true });
     if (!t) throw httpError(404, 'Customer not found.');
     const ctx = await getCtx(t.id);
@@ -762,8 +773,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       const sameKey = (o) => !!o.linkup_api_key === !!t.linkup_api_key && (!o.linkup_api_key || tenants.apiKeyOf(o) === tenants.apiKeyOf(t));
       accounts = (await getCtx.accountsOnKey(t)).map((a) => {
         const owners = all.filter((o) => sameKey(o) && Array.isArray(o.account_ids) && o.account_ids.includes(a.id)).map((o) => o.name);
-        const fallback = all.find((o) => sameKey(o) && o.account_ids == null);
-        return { ...a, usedBy: owners.length ? owners : fallback ? [`${fallback.name} (all other accounts)`] : [] };
+        return { ...a, usedBy: owners };
       });
     } catch (err) { accountsError = err.message; }
     res.json({
@@ -776,6 +786,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
 
   app.put('/api/admin/tenants/:id', requirePlatformAdmin, wrap(async (req, res) => {
     const { tenants } = await getCtx.root();
+    await pinLegacyTenants(tenants);
     const id = toId(req.params.id);
     const b = req.body || {};
     let accountsOnKey;

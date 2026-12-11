@@ -108,7 +108,9 @@ function makeContextFactory(config) {
   function baseLinkup(t, tenants) {
     if (config.mock) return (mockClient = mockClient || createMockClient());
     const apiKey = tenants.apiKeyOf(t) || config.apiKey;
-    const accountId = t.main_account_id || (t.id === 1 ? config.accountId : null);
+    // The default account from Vercel only counts if it is one of this customer's accounts.
+    const ownsDefault = !Array.isArray(t.account_ids) || t.account_ids.includes(config.accountId);
+    const accountId = t.main_account_id || (t.id === 1 && ownsDefault ? config.accountId : null);
     if (t.id === 1 && config.missingLinkup.length && !t.linkup_api_key) return createUnconfiguredClient(config.missingLinkup);
     if (!apiKey) return createUnconfiguredClient(['LINKUP_API_KEY'], 'LinkupAPI is not connected for this account yet – contact playdesc.');
     if (!accountId) return createUnconfiguredClient(['account'], 'No LinkedIn account is connected to this account yet – contact playdesc.');
@@ -119,6 +121,17 @@ function makeContextFactory(config) {
     const { db: rootDb, tenants } = rootCtx;
     if (t.schema_name !== 'public') await ensureTenantSchema(rootDb, t.schema_name);
     const db = rootDb.scoped(t.schema_name);
+    if (!Array.isArray(t.account_ids)) {
+      // Old setup ("every account no one else has"): pin today's accounts so customers can never mix.
+      try {
+        const kc = keyClient(t, tenants);
+        if (kc && !(t.id === 1 && config.missingLinkup.length && !t.linkup_api_key)) {
+          const { items } = await kc.listAccounts();
+          const ids = (items || []).filter((a) => (a.platform || 'linkedin') === 'linkedin').map((a) => a.account_id);
+          t = await tenants.pinAccounts(t, ids, config.accountId);
+        }
+      } catch (err) { console.error(`Could not pin LinkedIn accounts for ${t.name}:`, err.message); }
+    }
     const allowed = async () => tenants.allowedAccounts((await tenants.get(t.id)) || t);
     const linkup = scopeLinkup(baseLinkup(t, tenants), allowed, t.main_account_id);
     const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays });
