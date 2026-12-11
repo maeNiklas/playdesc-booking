@@ -286,6 +286,45 @@ const SCHEMA = `
   );
   ALTER TABLE prospect_messages ADD COLUMN IF NOT EXISTS viewer_id INTEGER REFERENCES profile_viewers(id) ON DELETE SET NULL;
 
+  -- Version 3: "Who should I work on today?" lists
+  CREATE TABLE IF NOT EXISTS today_lists (
+    id SERIAL PRIMARY KEY,
+    -- all | activity | viewers | companies
+    source TEXT NOT NULL DEFAULT 'all',
+    created_by TEXT NOT NULL DEFAULT '',
+    candidate_count INTEGER NOT NULL DEFAULT 0,
+    provider TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS today_items (
+    id SERIAL PRIMARY KEY,
+    list_id INTEGER NOT NULL REFERENCES today_lists(id) ON DELETE CASCADE,
+    rank INTEGER NOT NULL,
+    person_key TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    headline TEXT NOT NULL DEFAULT '',
+    picture TEXT NOT NULL DEFAULT '',
+    company TEXT NOT NULL DEFAULT '',
+    profile_url TEXT NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 0,
+    why TEXT NOT NULL DEFAULT '',
+    approach TEXT NOT NULL DEFAULT '',
+    signals JSONB NOT NULL DEFAULT '[]',
+    dismissed BOOLEAN NOT NULL DEFAULT false
+  );
+  CREATE INDEX IF NOT EXISTS today_items_list ON today_items (list_id, rank);
+  CREATE TABLE IF NOT EXISTS today_dismissed (
+    person_key TEXT PRIMARY KEY,
+    until TIMESTAMPTZ NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS person_profiles (
+    profile_url TEXT PRIMARY KEY,
+    data JSONB NOT NULL,
+    fetched_by TEXT,
+    fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  ALTER TABLE prospect_messages ADD COLUMN IF NOT EXISTS today_item_id INTEGER REFERENCES today_items(id) ON DELETE SET NULL;
+
   -- Version 2: outgoing webhooks for new contacts
   CREATE TABLE IF NOT EXISTS outgoing_webhooks (
     id SERIAL PRIMARY KEY,

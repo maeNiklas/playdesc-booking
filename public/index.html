@@ -42,10 +42,79 @@
           <span class="choice-title">Version 2</span>
           <span class="muted">The next version of the app. Admins only.</span>
         </button>
+        <button class="choice" data-version="v3">
+          <span class="sq c-sky big">V3</span>
+          <span class="choice-title">Version 3</span>
+          <span class="muted">Pick a task – e.g. who to work on today – and send AI-written LinkedIn messages. Admins only.</span>
+        </button>
       </div>
       <button class="link small chooser-logout" data-logout>Log out</button>
     </div>
   </section>
+
+  <!-- Version 3 (admins only): task-based -->
+  <div id="v3-view" class="v3" hidden>
+    <header class="v3-top">
+      <button class="v3-brand" data-v3-home title="Home"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"><span class="chip-brand">Version 3</span></button>
+      <div class="v3-top-right">
+        <span class="v3-name muted"></span>
+        <button class="link small" data-switch-version>Switch version</button>
+        <button class="link small" data-logout>Log out</button>
+      </div>
+    </header>
+    <main class="v3-main">
+      <section id="v3-home">
+        <h1 class="v3-hello">Hi <span class="v3-first"></span>, what do you want to do?</h1>
+        <div class="v3-tasks">
+          <button class="v3-task" data-v3-task="all">
+            <span class="sq c-sky big">★</span>
+            <span class="v3-task-title">Who should I work on today?</span>
+            <span class="muted">The 10–20 people most worth contacting right now, why – and a LinkedIn message to each.</span>
+          </button>
+          <button class="v3-task" data-v3-task="viewers">
+            <span class="sq c-purple big">👀</span>
+            <span class="v3-task-title">Who viewed my profile?</span>
+            <span class="muted">Relevant people who looked at your LinkedIn profile.</span>
+          </button>
+          <button class="v3-task" data-v3-task="activity">
+            <span class="sq c-green big">💬</span>
+            <span class="v3-task-title">Who is talking about what we do?</span>
+            <span class="muted">Watched contacts posting, commenting or reacting to things related to your Context.</span>
+          </button>
+          <button class="v3-task" data-v3-task="companies">
+            <span class="sq c-teal big">⚡</span>
+            <span class="v3-task-title">Who works at companies with fresh signals?</span>
+            <span class="muted">Your connections at companies that just sent a signal.</span>
+          </button>
+        </div>
+        <p class="small muted v3-foot">Uses your <a href="#" data-v3-v2="context">Context</a>, <a href="#" data-v3-v2="watched">watched contacts</a>, profile viewers and <a href="#" data-v3-v2="companies">company signals</a> from Version 2.</p>
+      </section>
+
+      <section id="v3-task" hidden>
+        <button class="link small v3-back" data-v3-home>← All tasks</button>
+        <div class="v3-head">
+          <div>
+            <h1 id="v3-title"></h1>
+            <p class="muted" id="v3-sub"></p>
+          </div>
+          <div class="v3-head-actions">
+            <button id="v3-refresh" class="small">Make a new list</button>
+          </div>
+        </div>
+        <ol class="v3-steps">
+          <li data-step="1"><span>1</span>Pick people</li>
+          <li data-step="2"><span>2</span>Write messages</li>
+          <li data-step="3"><span>3</span>Edit &amp; send</li>
+        </ol>
+        <div id="v3-notice" class="notice"></div>
+        <div id="v3-bulk" class="v3-bulk" hidden>
+          <button id="v3-write-all" class="primary">Write messages</button>
+          <span class="muted small" id="v3-progress"></span>
+        </div>
+        <div id="v3-list"></div>
+      </section>
+    </main>
+  </div>
 
   <!-- Version 2 (admins only) -->
   <div id="v2-view" class="shell" hidden>

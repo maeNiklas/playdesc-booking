@@ -1,0 +1,353 @@
+// Version 3: "Who should I work on today?"
+//
+// Gathers every signal the app has about people – watched contacts' activity, profile viewers, people at
+// companies with signals and new connections – merges them per person, lets AI pick the 10–20 most
+// worthwhile people right now (with a reason), and writes a LinkedIn message per person that uses the
+// Context and everything known about the recipient (profile, signals, earlier messages, conversation).
+
+const { httpError } = require('./outreach');
+const { normalizeLinkedinUrl } = require('./csv');
+const { fitInviteNote, languageInstruction, TEXT_SCHEMA, MESSAGE_MAX } = require('./prospects');
+
+const SOURCES = ['all', 'activity', 'viewers', 'companies'];
+const MAX_CANDIDATES = 50; // sent to the AI for ranking
+const MIN_PICKS = 10;
+const MAX_PICKS = 20;
+const RECENTLY_CONTACTED_DAYS = 21;
+const DISMISS_DAYS = 30;
+const PROFILE_CACHE_DAYS = 7;
+
+const clip = (s, n) => { const x = String(s ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n)}…` : x; };
+const keyOf = (url) => normalizeLinkedinUrl(url) || (url ? String(url).trim() : null);
+const iso = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
+
+const PICK_SCHEMA = {
+  type: 'object',
+  properties: {
+    picks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          priority: { type: 'integer' },
+          why: { type: 'string' },
+          approach: { type: 'string' },
+        },
+        required: ['id', 'priority', 'why', 'approach'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['picks'],
+  additionalProperties: false,
+};
+
+function activityWhat(a) {
+  const author = a.post_author_name ? `${a.post_author_name}'s` : 'a';
+  switch (a.type) {
+    case 'post': return 'Wrote a post';
+    case 'reshare': return `Reshared ${author} post`;
+    case 'comment': return `Commented on ${author} post`;
+    case 'reaction': return `Reacted${a.reaction_type ? ` (${String(a.reaction_type).toLowerCase()})` : ''} to ${author} post`;
+    default: return 'Was active on LinkedIn';
+  }
+}
+
+function createTodayService({ db, linkup, ai, contextText, listAccounts, log = console.log }) {
+  // ---------- Candidates ----------
+  async function collect(source) {
+    const people = new Map();
+    const person = (url, base) => {
+      const key = keyOf(url);
+      if (!key) return null;
+      if (!people.has(key)) people.set(key, { key, profile_url: key, name: '', headline: '', picture: '', company: '', signals: [] });
+      const p = people.get(key);
+      for (const f of ['name', 'headline', 'picture', 'company']) if (!p[f] && base[f]) p[f] = base[f];
+      return p;
+    };
+    const want = (s) => source === 'all' || source === s;
+
+    if (want('activity')) {
+      const rows = await db.all(`SELECT a.*, w.name AS w_name, w.headline AS w_headline, w.picture AS w_picture, s.score, s.reason, s.angle
+        FROM activity_scores s JOIN linkedin_activities a ON a.id = s.activity_id
+        JOIN watched_contacts w ON w.profile_url = a.actor_profile_url
+        WHERE NOT s.dismissed AND s.score >= 40 AND COALESCE(a.occurred_at, a.detected_at) > now() - interval '30 days'
+        ORDER BY s.score DESC LIMIT 300`);
+      for (const a of rows) {
+        const p = person(a.actor_profile_url, { name: a.w_name || a.actor_name, headline: a.w_headline || a.actor_headline, picture: a.w_picture || a.actor_picture });
+        if (!p || p.signals.filter((x) => x.type === 'activity').length >= 3) continue;
+        p.signals.push({ type: 'activity', score: a.score, at: a.occurred_at || a.detected_at, title: activityWhat(a),
+          text: clip(a.text || a.post_text, 400), quote: a.text && a.post_text ? clip(a.post_text, 200) : null, url: a.post_url, reason: a.reason, angle: a.angle });
+      }
+    }
+    if (want('viewers')) {
+      const rows = await db.all(`SELECT * FROM profile_viewers WHERE NOT dismissed AND score >= 40 AND last_seen_at > now() - interval '30 days'
+        ORDER BY score DESC LIMIT 200`);
+      for (const v of rows) {
+        const p = person(v.public_url || v.viewer_url, { name: v.name, headline: v.headline, picture: v.picture, company: v.current_company });
+        if (!p) continue;
+        p.signals.push({ type: 'viewer', score: v.score, at: v.first_seen_at, title: `Viewed ${v.account_name || 'your'}'s profile`, viewed_account_id: v.account_id,
+          text: [v.current_title, v.current_company].filter(Boolean).join(' at '), reason: v.reason, angle: v.angle });
+      }
+    }
+    if (want('companies')) {
+      const rows = await db.all(`SELECT ps.score, ps.reason, ps.angle, l.id AS lookup_id, COALESCE(l.resolved_name, l.company_name, l.domain) AS company,
+          m.name, m.headline, m.profile_url, m.profile_picture, COALESCE(l.last_received_at, l.received_at) AS at,
+          (SELECT text FROM company_signals cs WHERE cs.lookup_id = l.id ORDER BY received_at DESC, id DESC LIMIT 1) AS signal
+        FROM prospect_scores ps JOIN company_lookups l ON l.id = ps.lookup_id
+        JOIN company_lookup_matches m ON m.lookup_id = l.id AND lower(trim(COALESCE(NULLIF(m.profile_url, ''), m.name))) = ps.person_key
+        WHERE ps.score >= 50 AND COALESCE(l.last_received_at, l.received_at) > now() - interval '30 days'
+        ORDER BY ps.score DESC LIMIT 300`);
+      for (const c of rows) {
+        const p = person(c.profile_url, { name: c.name, headline: c.headline, picture: c.profile_picture, company: c.company });
+        if (!p || p.signals.some((x) => x.type === 'company' && x.lookup_id === c.lookup_id)) continue;
+        p.signals.push({ type: 'company', score: c.score, at: c.at, lookup_id: c.lookup_id, title: `Signal at ${c.company}`, text: clip(c.signal, 400), reason: c.reason, angle: c.angle });
+      }
+    }
+    if (source === 'all') {
+      const rows = await db.all(`SELECT * FROM linkedin_connections WHERE NOT baseline AND detected_at > now() - interval '14 days' ORDER BY detected_at DESC LIMIT 100`);
+      for (const c of rows) {
+        const p = person(c.profile_url, { name: c.name, headline: c.job_title, picture: c.profile_picture });
+        if (!p || p.signals.some((x) => x.type === 'new_contact')) continue;
+        p.signals.push({ type: 'new_contact', score: null, at: c.detected_at, title: `New connection of ${c.account_name || 'your account'}`, text: '' });
+      }
+    }
+
+    // Leave out people we wrote to recently and people dismissed from this list.
+    const keys = [...people.keys()];
+    if (keys.length) {
+      const recent = await db.all(`SELECT DISTINCT person_key FROM prospect_messages WHERE status IN ('sent', 'sending')
+          AND COALESCE(sent_at, created_at) > now() - interval '${RECENTLY_CONTACTED_DAYS} days' AND person_key = ANY($1::text[])`, [keys]);
+      const dismissed = await db.all('SELECT person_key FROM today_dismissed WHERE until > now() AND person_key = ANY($1::text[])', [keys]);
+      for (const r of [...recent, ...dismissed]) people.delete(r.person_key);
+    }
+
+    const list = [...people.values()].filter((p) => p.name || p.headline);
+    for (const p of list) {
+      const scores = p.signals.map((s) => s.score).filter((s) => s != null);
+      const best = scores.length ? Math.max(...scores) : 35;
+      const latest = Math.max(...p.signals.map((s) => new Date(s.at || 0).getTime()));
+      const days = (Date.now() - latest) / 86400e3;
+      p.rank = best + Math.min(12, (p.signals.length - 1) * 4) + (days < 3 ? 5 : days < 7 ? 2 : 0);
+      p.latest = new Date(latest).toISOString();
+      p.signals.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    }
+    list.sort((a, b) => b.rank - a.rank);
+    return list.slice(0, MAX_CANDIDATES);
+  }
+
+  async function connectedAccounts(keys) {
+    if (!keys.length) return {};
+    const rows = await db.all('SELECT DISTINCT profile_url, account_id, account_name FROM linkedin_connections WHERE profile_url = ANY($1::text[])', [keys]);
+    const out = {};
+    for (const r of rows) (out[r.profile_url] ||= []).push({ id: r.account_id, name: r.account_name || r.account_id });
+    return out;
+  }
+
+  // ---------- Build a list ----------
+  async function build({ source = 'all', user }) {
+    if (!SOURCES.includes(source)) throw httpError(400, 'Unknown list type.');
+    const candidates = await collect(source);
+    const connected = await connectedAccounts(candidates.map((c) => c.key));
+    let picks;
+    let provider = null;
+    if (candidates.length) {
+      const context = await contextText();
+      const cfg = await ai.config();
+      const want = Math.min(MAX_PICKS, Math.max(Math.min(MIN_PICKS, candidates.length), Math.round(candidates.length / 2)));
+      const system = [
+        'You are a sales assistant for a B2B company. Every day you pick the people the user should work on today on LinkedIn.',
+        'You get the company\'s context documents (what it sells, to whom, how) and a list of candidates with every signal we have about them: their LinkedIn activity, visits to our profiles, signals at their company, new connections. Each signal may have an earlier AI relevance score (0–100).',
+        `Pick the ${want} people most worth contacting today (fewer if fewer are genuinely worth it). Prefer: strong fit with the ideal customer and buyer roles in the context, fresh and specific signals, several signals on the same person, and people we are already connected to (easier to reach).`,
+        'For each pick give: priority (0–100), "why" – one or two concrete sentences on why to contact them now, naming the actual signal – and "approach": a short suggestion for how to open the conversation.',
+        'Base everything only on the information given; do not invent facts.',
+        languageInstruction(cfg.language),
+        '',
+        '<context>',
+        context || '(No context documents have been added yet.)',
+        '</context>',
+      ].join('\n');
+      const prompt = [
+        'Candidates:',
+        ...candidates.map((c, i) => [
+          `\n[${i + 1}] ${c.name || 'Unknown'}${c.headline ? ` – ${c.headline}` : ''}${c.company && !String(c.headline).includes(c.company) ? ` (${c.company})` : ''}`,
+          `Connected to us: ${(connected[c.key] || []).length ? 'yes' : 'no'}`,
+          ...c.signals.map((s) => `- ${iso(s.at) || '?'} · ${s.title}${s.score != null ? ` · score ${s.score}` : ''}${s.text ? `: ${clip(s.text, 300)}` : ''}${s.reason ? ` (why relevant: ${clip(s.reason, 200)})` : ''}`),
+        ].join('\n')),
+        '',
+        'Return the picks, using the number in brackets as id.',
+      ].join('\n');
+      try {
+        const r = await ai.generateJSON({
+          system, prompt, schema: PICK_SCHEMA, name: 'today_picks',
+          mockResult: () => ({ picks: candidates.slice(0, want).map((c, i) => ({ id: i + 1, priority: Math.max(10, Math.min(100, Math.round(c.rank))),
+            why: `${c.signals[0].title}${c.signals[0].text ? ` – “${clip(c.signals[0].text, 80)}”` : ''}. ${c.signals[0].reason || 'Fits what you offer.'}`,
+            approach: c.signals[0].angle || 'Refer to the signal and ask a short question.' })) }),
+        });
+        provider = r.provider;
+        const seen = new Set();
+        picks = (r.data.picks || []).filter((p) => candidates[p.id - 1] && !seen.has(p.id) && seen.add(p.id)).slice(0, MAX_PICKS)
+          .map((p) => ({ c: candidates[p.id - 1], priority: Math.max(0, Math.min(100, Math.round(Number(p.priority) || 0))), why: clip(p.why, 600), approach: clip(p.approach, 400) }));
+      } catch (err) {
+        if (err.status === 400) throw err; // no AI provider connected
+        log(`Today list: AI ranking failed, using signal scores instead: ${err.message}`);
+        picks = null;
+        provider = 'fallback';
+      }
+      if (!picks) {
+        picks = candidates.slice(0, want).map((c) => ({ c, priority: Math.min(100, Math.round(c.rank)), why: [c.signals[0].title, c.signals[0].reason].filter(Boolean).join(' – '), approach: c.signals[0].angle || '' }));
+      }
+      picks.sort((a, b) => b.priority - a.priority);
+    } else picks = [];
+
+    const list = await db.get('INSERT INTO today_lists (source, created_by, candidate_count, provider) VALUES ($1, $2, $3, $4) RETURNING *',
+      [source, user || '', candidates.length, provider]);
+    for (const [i, p] of picks.entries()) {
+      const { c } = p;
+      await db.run(`INSERT INTO today_items (list_id, rank, person_key, name, headline, picture, company, profile_url, priority, why, approach, signals)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [list.id, i + 1, c.key, clip(c.name, 200), clip(c.headline, 300), c.picture || '', clip(c.company, 200), c.profile_url, p.priority, p.why, p.approach, JSON.stringify(c.signals)]);
+    }
+    return get(list.id);
+  }
+
+  async function latest(source = 'all') {
+    const l = await db.get(`SELECT id FROM today_lists WHERE source = $1 AND created_at > now() - interval '18 hours' ORDER BY id DESC LIMIT 1`, [source]);
+    return l ? get(l.id) : null;
+  }
+
+  async function get(listId) {
+    const list = await db.get('SELECT * FROM today_lists WHERE id = $1', [listId]);
+    if (!list) throw httpError(404, 'The list does not exist.');
+    const items = await db.all('SELECT * FROM today_items WHERE list_id = $1 AND NOT dismissed ORDER BY rank', [listId]);
+    const connected = await connectedAccounts(items.map((i) => i.person_key));
+    const out = [];
+    for (const it of items) {
+      const msgs = await db.all('SELECT * FROM prospect_messages WHERE lookup_id IS NULL AND person_key = $1 ORDER BY id DESC', [it.person_key]);
+      out.push({
+        id: it.id, rank: it.rank, key: it.person_key, name: it.name, headline: it.headline, picture: it.picture, company: it.company,
+        profile_url: it.profile_url, priority: it.priority, why: it.why, approach: it.approach,
+        signals: typeof it.signals === 'string' ? JSON.parse(it.signals) : it.signals || [],
+        accounts: connected[it.person_key] || [],
+        draft: msgs.find((m) => m.status === 'draft') || null,
+        sent: msgs.find((m) => m.status === 'sent' && new Date(m.sent_at) >= new Date(list.created_at)) || null,
+      });
+    }
+    return { list, items: out };
+  }
+
+  async function dismiss(itemId) {
+    const it = await db.get('UPDATE today_items SET dismissed = true WHERE id = $1 RETURNING person_key', [itemId]);
+    if (!it) throw httpError(404, 'The person is not on the list.');
+    await db.run(`INSERT INTO today_dismissed (person_key, until) VALUES ($1, now() + interval '${DISMISS_DAYS} days')
+      ON CONFLICT (person_key) DO UPDATE SET until = EXCLUDED.until`, [it.person_key]);
+  }
+
+  // ---------- What we know about the recipient ----------
+  async function profileFor(senderId, url) {
+    const cached = await db.get(`SELECT * FROM person_profiles WHERE profile_url = $1 AND fetched_at > now() - interval '${PROFILE_CACHE_DAYS} days'`, [url]);
+    if (cached) return { data: typeof cached.data === 'string' ? JSON.parse(cached.data) : cached.data, fetchedBy: cached.fetched_by };
+    try {
+      const data = await linkup.getProfile(senderId, url);
+      const slim = {
+        name: [data.first_name, data.last_name].filter(Boolean).join(' '), headline: data.headline || '', location: data.location || '',
+        industry: data.industry || '', summary: clip(data.summary, 1200), relationship: data.relationship || '',
+        experience: (data.experience || []).slice(0, 5).map((e) => ({ title: e.title, company: e.company, start: e.start_date, end: e.end_date || '', description: clip(e.description, 300) })),
+      };
+      await db.run(`INSERT INTO person_profiles (profile_url, data, fetched_by, fetched_at) VALUES ($1, $2, $3, now())
+        ON CONFLICT (profile_url) DO UPDATE SET data = EXCLUDED.data, fetched_by = EXCLUDED.fetched_by, fetched_at = now()`, [url, JSON.stringify(slim), senderId]);
+      return { data: slim, fetchedBy: senderId };
+    } catch (err) {
+      log(`Could not fetch the profile ${url}: ${err.message}`);
+      return { data: null, fetchedBy: null };
+    }
+  }
+
+  async function conversationWith(senderId, url) {
+    if (!linkup.getConversation || senderId !== linkup.accountId) return [];
+    try {
+      const { messages } = await linkup.getConversation(url, { count: 8 });
+      return (messages || []).slice(0, 8).reverse().map((m) => `${m.sender_info?.is_me ? 'Us' : 'Them'} (${iso(m.timestamp) || '?'}): ${clip(m.text, 400)}`);
+    } catch { return []; }
+  }
+
+  // ---------- Write the message ----------
+  async function generate({ itemId, senderAccountId, user }) {
+    const { items } = await get((await db.get('SELECT list_id FROM today_items WHERE id = $1', [itemId]) || {}).list_id || 0);
+    const it = items.find((x) => x.id === itemId);
+    if (!it) throw httpError(404, 'The person is not on the list.');
+    const accounts = await listAccounts();
+    const sender = accounts.find((a) => a.id === senderAccountId) || accounts.find((a) => it.accounts.some((c) => c.id === a.id))
+      || accounts.find((a) => a.id === linkup.accountId) || accounts[0];
+    if (!sender) throw httpError(400, 'No connected LinkedIn account to send from.');
+
+    const profile = await profileFor(sender.id, it.profile_url);
+    let mode;
+    if (it.accounts.some((a) => a.id === sender.id)) mode = 'message';
+    else if (profile.data && profile.fetchedBy === sender.id && /^1st/i.test(profile.data.relationship)) mode = 'message';
+    else {
+      const { status } = await linkup.checkConnectionFor(sender.id, it.profile_url);
+      if (status === 'connected') mode = 'message';
+      else if (status === 'pending_sent') throw httpError(409, `${sender.name} has already sent ${it.name} a connection request that is waiting for a reply.`);
+      else mode = 'invite';
+    }
+    const history = await db.all(`SELECT text, mode, sent_at, sender_account_name FROM prospect_messages WHERE person_key = $1 AND status = 'sent' ORDER BY sent_at DESC LIMIT 3`, [it.key]);
+    const conversation = mode === 'message' ? await conversationWith(sender.id, it.profile_url) : [];
+    const viewedSender = it.signals.some((s) => s.type === 'viewer' && s.viewed_account_id === sender.id);
+
+    const cfg = await ai.config();
+    const context = await contextText();
+    const system = [
+      'You write LinkedIn outreach on behalf of a person at a B2B company. Use the context documents for what the company does, who it helps, and its tone of voice.',
+      mode === 'message'
+        ? 'Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Open with the most relevant concrete thing we know about them right now (their activity, a signal at their company, their role), connect it to how the sender\'s company can help, and end with one low-friction question. No subject line.'
+        : 'Write the note for a LinkedIn connection request. At most 280 characters. Give a genuine, specific reason to connect based on what we know about them. No sales pitch, no links.',
+      'If there is an earlier conversation, continue it naturally – do not repeat what was already said and do not introduce yourself again.',
+      viewedSender
+        ? 'The recipient recently viewed the sender\'s LinkedIn profile; you may mention it lightly and naturally, never in a pushy way.'
+        : 'Never say that we track, watch or monitor them, and do not mention profile views.',
+      'Sound like a real person: plain words, no hype, no buzzwords, no flattery, no emojis, no placeholders like [Name]. Use the recipient\'s first name. Do not invent facts that are not in the inputs. Do not sign with a name.',
+      languageInstruction(cfg.language),
+      '',
+      '<context>',
+      context || '(No context documents added yet.)',
+      '</context>',
+    ].join('\n');
+    const p = profile.data;
+    const prompt = [
+      `Sender: ${sender.name}`,
+      `Recipient: ${it.name}${it.headline ? ` – ${it.headline}` : ''}`,
+      p?.location ? `Location: ${p.location}` : null,
+      p?.industry ? `Industry: ${p.industry}` : null,
+      p?.experience?.length ? `Experience:\n${p.experience.map((e) => `- ${e.title || '?'} at ${e.company || '?'} (${e.start || '?'}–${e.end || 'now'})${e.description ? `: ${e.description}` : ''}`).join('\n')}` : null,
+      p?.summary ? `About: ${p.summary}` : null,
+      '',
+      'What is happening now (signals):',
+      ...it.signals.map((s) => `- ${iso(s.at) || '?'} · ${s.title}${s.text ? `: "${s.text}"` : ''}${s.quote ? ` (on: "${s.quote}")` : ''}`),
+      '',
+      `Why contact them today: ${it.why}`,
+      it.approach ? `Suggested approach: ${it.approach}` : null,
+      history.length ? `\nMessages we sent them before:\n${history.map((h) => `- ${iso(h.sent_at)} (${h.mode === 'invite' ? 'connection request' : 'message'}): ${clip(h.text, 300)}`).join('\n')}` : null,
+      conversation.length ? `\nRecent LinkedIn conversation (oldest first):\n${conversation.join('\n')}` : null,
+    ].filter((x) => x != null).join('\n');
+    const first = String(it.name || '').split(' ')[0];
+    const r = await ai.generateJSON({
+      system, prompt, schema: TEXT_SCHEMA, name: 'linkedin_text',
+      mockResult: () => ({ text: mode === 'message'
+        ? `Hi ${first}, ${it.signals[0]?.title ? `I noticed: ${it.signals[0].title.toLowerCase()}.` : ''} That's close to what we help teams with every day. How are you handling it today?`
+        : `Hi ${first}, ${it.signals[0]?.title ? `${it.signals[0].title.toLowerCase()} caught my eye` : 'your work caught my eye'} – would be great to connect.` }),
+    });
+    let text = String(r.data.text || '').trim();
+    text = mode === 'invite' ? fitInviteNote(text) : text.slice(0, MESSAGE_MAX);
+    await db.run("UPDATE prospect_messages SET status = 'discarded' WHERE lookup_id IS NULL AND person_key = $1 AND status = 'draft'", [it.key]);
+    const row = await db.get(`INSERT INTO prospect_messages (lookup_id, today_item_id, person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status, provider, model, created_by)
+      VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11) RETURNING *`,
+    [it.id, it.key, it.name, it.profile_url, sender.id, sender.name, mode, text, r.provider, r.model, user || '']);
+    return row;
+  }
+
+  return { build, latest, get, dismiss, generate, collect, SOURCES };
+}
+
+module.exports = { createTodayService, SOURCES };

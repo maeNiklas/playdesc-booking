@@ -63,7 +63,7 @@ function fmtDateTime(s) {
 }
 
 // ---------------- Login ----------------
-const VIEWS = ['#login-view', '#chooser-view', '#v2-view', '#app-view'];
+const VIEWS = ['#login-view', '#chooser-view', '#v2-view', '#v3-view', '#app-view'];
 function showOnly(sel) { VIEWS.forEach((v) => ($(v).hidden = v !== sel)); }
 function showLogin() { showOnly('#login-view'); }
 
@@ -78,6 +78,7 @@ function enterApp() {
   const v = getVersion();
   if (v === 'v1') return showApp();
   if (v === 'v2') return showV2();
+  if (v === 'v3') return showV3();
   showChooser();
 }
 function showChooser() {
@@ -921,6 +922,203 @@ $('#pr-score').addEventListener('click', () => scoreProspects());
 $('#pr-min').addEventListener('change', loadProspects);
 $('#pr-search').addEventListener('input', renderProspects);
 
+// ---------------- Version 3: tasks ----------------
+const V3_TASKS = {
+  all: { title: 'Who should I work on today?', empty: 'Nobody stands out right now. Add Context, watch more contacts or send in companies with signals – then try again.' },
+  viewers: { title: 'Who viewed my profile?', empty: 'No relevant profile viewers in the last 30 days (only viewers the AI scored 40+ are included).' },
+  activity: { title: 'Who is talking about what we do?', empty: 'No watched contact has done anything related to your Context in the last 30 days.' },
+  companies: { title: 'Who works at companies with fresh signals?', empty: 'No connections at companies with signals in the last 30 days.' },
+};
+const v3 = { task: null, data: null, open: {}, building: false, writing: false };
+function showV3() {
+  setVersion('v3');
+  $('.v3-name').textContent = state.me.name;
+  $('.v3-first').textContent = state.me.name.split(' ')[0];
+  showOnly('#v3-view');
+  let task = null;
+  try { task = sessionStorage.getItem('pd_v3task'); } catch { /* ignoreras */ }
+  if (task && V3_TASKS[task]) openV3Task(task); else v3Home();
+}
+function v3Home() {
+  v3.task = null;
+  try { sessionStorage.removeItem('pd_v3task'); } catch { /* ignoreras */ }
+  $('#v3-home').hidden = false; $('#v3-task').hidden = true;
+}
+async function openV3Task(task) {
+  v3.task = task; v3.data = null;
+  try { sessionStorage.setItem('pd_v3task', task); } catch { /* ignoreras */ }
+  $('#v3-home').hidden = true; $('#v3-task').hidden = false;
+  $('#v3-title').textContent = V3_TASKS[task].title;
+  $('#v3-sub').textContent = '';
+  $('#v3-notice').innerHTML = '';
+  $('#v3-list').innerHTML = '<div class="tl-empty">Loading…</div>';
+  window.scrollTo(0, 0);
+  try {
+    const d = await api('/v3/today?source=' + task);
+    if (v3.task !== task) return;
+    v3.data = d;
+    if (!d.list) return buildV3List();
+    renderV3();
+  } catch (err) { $('#v3-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}</div>`; }
+}
+async function buildV3List() {
+  if (v3.building) return;
+  const task = v3.task;
+  v3.building = true;
+  $('#v3-refresh').disabled = true;
+  $('#v3-bulk').hidden = true;
+  setV3Step(1);
+  $('#v3-sub').textContent = '';
+  $('#v3-list').innerHTML = `<div class="v3-thinking"><span class="spinner"></span><div><strong>Going through everything we know…</strong><div class="muted small">Activity from watched contacts, profile viewers, company signals and new connections – and picking the people most worth your time. This takes up to a minute.</div></div></div>`;
+  try {
+    const d = await api('/v3/today/build', { body: { source: task } });
+    if (v3.task === task) { v3.data = d; renderV3(); }
+  } catch (err) {
+    if (v3.task === task) {
+      $('#v3-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}${/AI provider|Settings/.test(err.message) ? ' <a href="#" data-v3-v2="settings">Open Settings</a>' : ''}</div>`;
+      bindV3Links();
+    }
+  }
+  v3.building = false;
+  $('#v3-refresh').disabled = false;
+}
+function setV3Step(n) {
+  $$('.v3-steps li').forEach((li) => { const s = Number(li.dataset.step); li.classList.toggle('done', s < n); li.classList.toggle('current', s === n); });
+}
+function renderV3() {
+  const d = v3.data;
+  if (!d || !d.list) return;
+  const items = d.items;
+  const drafts = items.filter((i) => i.draft).length;
+  const sent = items.filter((i) => i.sent).length;
+  const todo = items.filter((i) => !i.draft && !i.sent);
+  setV3Step(!items.length ? 1 : todo.length === items.length ? 1 : drafts ? 3 : sent === items.length ? 3 : 2);
+  $('#v3-sub').textContent = items.length
+    ? `${items.length} ${items.length === 1 ? 'person' : 'people'} picked from ${d.list.candidate_count} with signals · made ${fmtDateTime(d.list.created_at)}${d.list.provider === 'fallback' ? ' (AI ranking failed – sorted by signal score)' : ''} · ${sent} sent`
+    : `Made ${fmtDateTime(d.list.created_at)}`;
+  $('#v3-bulk').hidden = !todo.length;
+  $('#v3-write-all').textContent = `Write messages to ${todo.length === items.length ? 'all' : 'the remaining'} ${todo.length}`;
+  $('#v3-write-all').disabled = v3.writing;
+  if (!items.length) {
+    $('#v3-list').innerHTML = `<div class="tl-empty">${esc(V3_TASKS[v3.task].empty)}</div>`;
+    return;
+  }
+  const accounts = d.accounts || [];
+  $('#v3-list').innerHTML = items.map((it) => v3Card(it, accounts)).join('');
+  bindV3Events();
+}
+const V3_SIGNAL_ICON = { activity: '💬', viewer: '👀', company: '⚡', new_contact: '🤝' };
+function v3Card(it, accounts) {
+  const connectedIds = new Set(it.accounts.map((a) => a.id));
+  const chosen = v3.open[it.id] || (it.draft && it.draft.sender_account_id) || it.accounts[0]?.id || accounts[0]?.id;
+  const isConnected = connectedIds.has(chosen);
+  const senderSelect = accounts.length > 1 ? `<select data-v3-sender="${it.id}" title="Send from">${accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === chosen ? 'selected' : ''}>From ${esc(a.name)}${connectedIds.has(a.id) ? ' (connected)' : ''}</option>`).join('')}</select>` : '';
+  const [fn, ...rest] = (it.name || '?').split(' ');
+  const pic = it.picture ? `<img class="v3-pic" src="${esc(it.picture)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : avatar(fn, rest.join(' '));
+  const signals = it.signals.map((s) => `<li>${V3_SIGNAL_ICON[s.type] || '•'} <strong>${esc(s.title)}</strong>${s.at ? ` <span class="muted">· ${fmtDate(s.at)}</span>` : ''}${s.text ? `<div class="v3-quote">${esc(s.text)}</div>` : ''}${s.url ? ` ${tlLink(s.url, 'View on LinkedIn')}` : ''}</li>`).join('');
+  const dr = it.draft;
+  const draft = dr ? `<div class="v3-draft">
+      <div class="pr-draft-head">${dr.mode === 'message' ? 'LinkedIn message' : 'Connection request note'} from ${esc(dr.sender_account_name || '')}<span>${dr.provider === 'chatgpt' ? 'Written by ChatGPT' : dr.provider === 'mock' ? 'Test mode' : 'Written by Claude'}</span></div>
+      <textarea rows="${dr.mode === 'message' ? 6 : 4}" data-v3-text="${dr.id}" data-limit="${dr.mode === 'invite' ? 300 : 1900}">${esc(dr.text)}</textarea>
+      <div class="counter" data-v3-count="${dr.id}"></div>
+      ${dr.error ? `<div class="small error">Last attempt failed: ${esc(dr.error)}</div>` : ''}
+      <div class="row"><button class="primary" data-v3-send="${dr.id}" data-mode="${dr.mode}">${dr.mode === 'message' ? 'Send message' : 'Send connection request'}</button>
+        <button class="small" data-v3-gen="${it.id}">Rewrite</button><button class="small danger" data-v3-discard="${dr.id}">Discard</button></div>
+    </div>` : '';
+  const sent = it.sent ? `<div class="pr-sent"><span class="chip ok">${it.sent.mode === 'message' ? 'Message sent' : 'Connection request sent'}</span> <span class="muted">${fmtDateTime(it.sent.sent_at)} from ${esc(it.sent.sender_account_name || '')}</span><div class="txt">${esc(it.sent.text)}</div></div>` : '';
+  return `<article class="v3-card${it.sent ? ' is-sent' : ''}" data-v3-item="${it.id}">
+    <div class="v3-card-head">
+      <div class="v3-rank">${it.rank}</div>
+      ${pic}
+      <div class="v3-who">
+        <div class="pr-name">${tlLink(it.profile_url, esc(it.name || 'Unknown'))}</div>
+        <div class="pr-title">${esc(it.headline || '')}${it.company && !String(it.headline || '').includes(it.company) ? ` · ${esc(it.company)}` : ''}</div>
+        <div class="pr-meta">${it.accounts.length ? it.accounts.map((a) => `<span class="chip info">Connected to ${esc(a.name)}</span>`).join('') : '<span class="chip neutral">Not connected</span>'}</div>
+      </div>
+      <div class="pr-score ${scoreClass(it.priority)}" title="Priority (0–100)">${it.priority}</div>
+    </div>
+    <div class="v3-why"><span class="v3-label">Why now</span>${esc(it.why)}${it.approach ? `<div class="muted small">Approach: ${esc(it.approach)}</div>` : ''}</div>
+    <details class="v3-signals"><summary>${it.signals.length} ${it.signals.length === 1 ? 'signal' : 'signals'}</summary><ul>${signals}</ul></details>
+    ${draft}${sent}
+    ${dr || it.sent ? '' : `<div class="pr-actions">${senderSelect}<button class="small primary" data-v3-gen="${it.id}">${isConnected ? 'Write message' : 'Write connection request'}</button><button class="small ghost" data-v3-dismiss="${it.id}" title="Remove from the list for 30 days">Not now</button></div>`}
+  </article>`;
+}
+function fmtDate(s) { const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); }
+function bindV3Links() {
+  $$('[data-v3-v2]').forEach((a) => { if (a.dataset.bound) return; a.dataset.bound = '1'; a.addEventListener('click', (e) => { e.preventDefault(); showV2(); switchV2Tab(a.dataset.v3V2); }); });
+}
+async function v3Generate(itemId) {
+  const sel = $(`[data-v3-sender="${itemId}"]`);
+  await api(`/v3/today/items/${itemId}/generate`, { body: { senderAccountId: sel ? sel.value : (v3.open[itemId] || null) } });
+}
+async function reloadV3() {
+  if (!v3.data || !v3.data.list) return;
+  const task = v3.task;
+  const d = await api(`/v3/today?source=${task}&list=${v3.data.list.id}`);
+  if (v3.task === task) { v3.data = d; renderV3(); }
+}
+function bindV3Events() {
+  $$('[data-v3-sender]').forEach((s) => s.addEventListener('change', () => { v3.open[s.dataset.v3Sender] = s.value; renderV3(); }));
+  $$('[data-v3-gen]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Writing…';
+    try { await v3Generate(b.dataset.v3Gen); } catch (err) { toast(err.message, true); }
+    reloadV3().catch((err) => toast(err.message, true));
+  }));
+  $$('[data-v3-dismiss]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await api(`/v3/today/items/${b.dataset.v3Dismiss}/dismiss`, { body: {} }); } catch (err) { toast(err.message, true); }
+    reloadV3().catch((err) => toast(err.message, true));
+  }));
+  $$('[data-v3-text]').forEach((ta) => {
+    const counter = $(`[data-v3-count="${ta.dataset.v3Text}"]`);
+    const upd = () => { const n = ta.value.length; const lim = Number(ta.dataset.limit); counter.textContent = `${n} / ${lim}`; counter.classList.toggle('over', n > lim); };
+    ta.addEventListener('input', upd); upd();
+  });
+  $$('[data-v3-send]').forEach((b) => b.addEventListener('click', async () => {
+    const id = b.dataset.v3Send;
+    const text = $(`[data-v3-text="${id}"]`).value;
+    if (!confirm(`${b.textContent}?`)) return;
+    b.disabled = true; b.textContent = 'Sending…';
+    try { await api(`/v3/messages/${id}/send`, { body: { text } }); toast(b.dataset.mode === 'message' ? 'Message sent ✔' : 'Connection request sent ✔'); } catch (err) { toast(err.message, true); }
+    reloadV3().catch((err) => toast(err.message, true));
+  }));
+  $$('[data-v3-discard]').forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/v3/messages/${b.dataset.v3Discard}/discard`, { body: {} }); } catch (err) { toast(err.message, true); }
+    reloadV3().catch((err) => toast(err.message, true));
+  }));
+}
+async function writeAllV3() {
+  if (v3.writing || !v3.data) return;
+  v3.writing = true;
+  const task = v3.task;
+  const todo = v3.data.items.filter((i) => !i.draft && !i.sent);
+  setV3Step(2);
+  $('#v3-write-all').disabled = true;
+  let done = 0;
+  const errors = [];
+  for (const it of todo) {
+    if (v3.task !== task) break;
+    $('#v3-progress').textContent = `Writing ${done + 1} of ${todo.length} – ${it.name}…`;
+    const card = $(`[data-v3-item="${it.id}"]`);
+    if (card) card.classList.add('is-writing');
+    try { await v3Generate(it.id); } catch (err) { errors.push(`${it.name}: ${err.message}`); if (/AI provider|Settings/.test(err.message)) break; }
+    done++;
+    try { await reloadV3(); } catch { /* next round */ }
+  }
+  v3.writing = false;
+  $('#v3-progress').textContent = '';
+  $('#v3-notice').innerHTML = errors.length ? `<div><span class="chip bad">Some messages failed</span> ${esc(errors.slice(0, 3).join(' · '))}</div>` : '';
+  renderV3();
+}
+$$('[data-v3-home]').forEach((b) => b.addEventListener('click', () => v3Home()));
+$$('[data-v3-task]').forEach((b) => b.addEventListener('click', () => openV3Task(b.dataset.v3Task)));
+$('#v3-refresh').addEventListener('click', () => {
+  if (v3.data && v3.data.items.some((i) => i.draft) && !confirm('Make a new list? Unsent drafts stay saved on each person.')) return;
+  buildV3List();
+});
+$('#v3-write-all').addEventListener('click', writeAllV3);
+bindV3Links();
+
 // ---------------- Version 2: Settings ----------------
 async function loadSettings() {
   try {
@@ -1090,7 +1288,11 @@ function showSecret(secret, title) {
   d.returnValue = ''; d.showModal();
 }
 $('#wh-new').addEventListener('click', () => webhookDialog(null));
-$$('.choice').forEach((b) => b.addEventListener('click', () => (b.dataset.version === 'v2' ? showV2() : (setVersion('v1'), showApp()))));
+$$('.choice').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.version === 'v2') return showV2();
+  if (b.dataset.version === 'v3') return showV3();
+  setVersion('v1'); showApp();
+}));
 $$('[data-switch-version]').forEach((b) => b.addEventListener('click', () => {
   if (state.dirty && !confirm('You have an unsaved message. Switch version anyway?')) return;
   state.dirty = false;

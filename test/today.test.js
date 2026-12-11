@@ -1,0 +1,112 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { openDb } = require('../src/db');
+const { createTodayService } = require('../src/today');
+
+const accounts = [{ id: 'a1', name: 'Niklas' }, { id: 'a2', name: 'Lisa' }];
+const URL = (s) => `https://www.linkedin.com/in/${s}`;
+
+async function setup({ aiFails = false } = {}) {
+  const db = await openDb();
+  const calls = [];
+  const linkup = {
+    accountId: 'a1',
+    async getProfile(acc, url) {
+      calls.push(['profile', acc, url]);
+      return { first_name: 'Karin', last_name: 'Ström', headline: 'CEO, Acme', location: 'Stockholm', relationship: acc === 'a1' ? '1st degree' : '2nd degree',
+        experience: [{ title: 'CEO', company: 'Acme', start_date: '2021', end_date: '' }], summary: 'Scaling sales.' };
+    },
+    async getConversation(url) { calls.push(['conversation', url]); return { messages: [{ text: 'Great talking last week!', timestamp: Date.now() - 86400e3, sender_info: { is_me: false } }] }; },
+    async checkConnectionFor(acc, url) { calls.push(['check', acc, url]); return { status: 'not_connected' }; },
+  };
+  const prompts = [];
+  const ai = {
+    async config() { return { language: 'auto' }; },
+    async generateJSON({ system, prompt, name }) {
+      prompts.push({ system, prompt, name });
+      if (name === 'today_picks') {
+        if (aiFails) { const e = new Error('AI generation failed.'); e.status = 502; throw e; }
+        const n = (prompt.match(/^\[\d+\]/gm) || []).length;
+        return { data: { picks: Array.from({ length: n }, (_, i) => ({ id: n - i, priority: 50 + i, why: `why ${n - i}`, approach: 'ask' })) }, provider: 'claude', model: 'm' };
+      }
+      return { data: { text: 'Hi Karin, saw your post about scaling outbound – how is it going?' }, provider: 'claude', model: 'm' };
+    },
+  };
+  const svc = createTodayService({ db, linkup, ai, contextText: async () => 'We sell outbound software', listAccounts: async () => accounts, log: () => {} });
+
+  // Karin: watched contact with a relevant post + viewed our profile; connected to a1.
+  await db.run("INSERT INTO watched_contacts (profile_url, name, headline) VALUES ($1, 'Karin Ström', 'CEO, Acme')", [URL('karin')]);
+  const act = await db.get(`INSERT INTO linkedin_activities (activity_key, type, source, actor_name, actor_profile_url, text, occurred_at)
+    VALUES ('k1', 'post', 'watch', 'Karin Ström', $1, 'We need to scale outbound', now()) RETURNING id`, [URL('karin')]);
+  await db.run("INSERT INTO activity_scores (activity_id, score, reason, angle) VALUES ($1, 85, 'Talks about outbound', 'Ask about it')", [act.id]);
+  await db.run(`INSERT INTO profile_viewers (account_id, account_name, viewer_url, public_url, name, headline, enriched_at, score, reason, scored_at)
+    VALUES ('a1', 'Niklas', 'https://www.linkedin.com/in/ACoAAK', $1, 'Karin Ström', 'CEO, Acme', now(), 80, 'CEO', now())`, [URL('karin')]);
+  await db.run("INSERT INTO linkedin_connections (account_id, account_name, profile_url, name, baseline) VALUES ('a1', 'Niklas', $1, 'Karin Ström', true)", [URL('karin')]);
+  // Bo: low-scored viewer (left out), Eva: new connection, Olle: recently messaged (left out).
+  await db.run(`INSERT INTO profile_viewers (account_id, viewer_url, name, headline, enriched_at, score, scored_at)
+    VALUES ('a1', $1, 'Bo Ek', 'Student', now(), 10, now())`, [URL('bo')]);
+  await db.run("INSERT INTO linkedin_connections (account_id, account_name, profile_url, name, job_title, baseline) VALUES ('a2', 'Lisa', $1, 'Eva Berg', 'Head of Sales', false)", [URL('eva')]);
+  await db.run("INSERT INTO linkedin_connections (account_id, account_name, profile_url, name, job_title, baseline) VALUES ('a2', 'Lisa', $1, 'Olle Ny', 'CTO', false)", [URL('olle')]);
+  await db.run(`INSERT INTO prospect_messages (person_key, person_name, profile_url, sender_account_id, mode, text, status, sent_at)
+    VALUES ($1, 'Olle Ny', $1, 'a2', 'message', 'Hi', 'sent', now())`, [URL('olle')]);
+  return { db, svc, calls, prompts };
+}
+
+test('signals are merged per person; low scores and recently contacted people are left out', async () => {
+  const { svc } = await setup();
+  const c = await svc.collect('all');
+  assert.deepEqual(c.map((x) => x.name), ['Karin Ström', 'Eva Berg']);
+  assert.deepEqual(c[0].signals.map((s) => s.type).sort(), ['activity', 'viewer']);
+  assert.deepEqual((await svc.collect('viewers')).map((x) => x.name), ['Karin Ström']);
+  assert.deepEqual((await svc.collect('companies')).length, 0);
+});
+
+test('AI picks and explains who to work on; the list is kept for the day', async () => {
+  const { svc, prompts } = await setup();
+  const { list, items } = await svc.build({ source: 'all', user: 'Niklas' });
+  assert.equal(list.candidate_count, 2);
+  assert.match(prompts[0].system, /We sell outbound software/);
+  assert.match(prompts[0].prompt, /We need to scale outbound/);
+  assert.match(prompts[0].prompt, /Connected to us: yes/);
+  assert.deepEqual(items.map((i) => i.name), ['Karin Ström', 'Eva Berg'], 'sorted by AI priority');
+  assert.equal(items[0].why, 'why 1');
+  assert.deepEqual(items[0].accounts, [{ id: 'a1', name: 'Niklas' }]);
+  assert.equal((await svc.latest('all')).list.id, list.id);
+  assert.equal(await svc.latest('viewers'), null);
+
+  await svc.dismiss(items[1].id);
+  assert.equal((await svc.get(list.id)).items.length, 1);
+  assert.deepEqual((await svc.collect('all')).map((x) => x.name), ['Karin Ström'], 'dismissed people stay away');
+});
+
+test('falls back to signal scores when the AI ranking fails', async () => {
+  const { svc } = await setup({ aiFails: true });
+  const { list, items } = await svc.build({ source: 'all' });
+  assert.equal(list.provider, 'fallback');
+  assert.equal(items[0].name, 'Karin Ström');
+  assert.match(items[0].why, /Wrote a post|Viewed/);
+});
+
+test('the message uses the context, the profile, the signals and the conversation; written per sender', async () => {
+  const { svc, calls, prompts, db } = await setup();
+  const { items } = await svc.build({ source: 'all' });
+  const karin = items.find((i) => i.name === 'Karin Ström');
+  const draft = await svc.generate({ itemId: karin.id, user: 'Niklas' });
+  assert.equal(draft.mode, 'message');
+  assert.equal(draft.sender_account_id, 'a1');
+  const last = prompts.at(-1);
+  assert.match(last.system, /We sell outbound software/);
+  assert.match(last.system, /viewed the sender's LinkedIn profile/);
+  assert.match(last.prompt, /CEO at Acme \(2021–now\)/);
+  assert.match(last.prompt, /We need to scale outbound/);
+  assert.match(last.prompt, /Great talking last week/);
+  assert.ok(calls.some((c) => c[0] === 'conversation'));
+  assert.equal((await svc.get(karin && (await db.get('SELECT list_id FROM today_items WHERE id = $1', [karin.id])).list_id)).items[0].draft.id, draft.id);
+
+  // From Lisa (not connected): a connection request; the profile is cached, so no second fetch.
+  const inv = await svc.generate({ itemId: karin.id, senderAccountId: 'a2' });
+  assert.equal(inv.mode, 'invite');
+  assert.ok(inv.text.length <= 300);
+  assert.equal(calls.filter((c) => c[0] === 'profile').length, 1);
+  assert.match(prompts.at(-1).system, /do not mention profile views/);
+});
