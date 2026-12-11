@@ -157,6 +157,20 @@ test('the message takes the history between sender and recipient into account', 
   assert.match(d.history_note, /Couldn't read the earlier conversation/);
 });
 
+test('connections stored under an old account id still count after the account was reconnected', async () => {
+  const { svc, db, prompts } = await setup();
+  // Karin's connection was synced under Niklas' old LinkupAPI account id; a1 is the same account reconnected.
+  await db.run("UPDATE linkedin_connections SET account_id = 'old-a1' WHERE account_id = 'a1'");
+  // And a connection on an account that is gone altogether.
+  await db.run("INSERT INTO linkedin_connections (account_id, account_name, profile_url, name, baseline) VALUES ('gone', 'Someone else', $1, 'Karin Ström', true)", [URL('karin')]);
+  const { items } = await svc.build({ source: 'all' });
+  const karin = items.find((i) => i.name === 'Karin Ström');
+  assert.deepEqual(karin.accounts, [{ id: 'a1', name: 'Niklas' }]);
+  const draft = await svc.generate({ itemId: karin.id, senderAccountId: 'a1' });
+  assert.equal(draft.mode, 'message');
+  assert.ok(prompts.at(-1).system.includes('existing first-degree connection'));
+});
+
 test('the match level decides which activity counts', async () => {
   const { db } = await setup();
   let min = 40;

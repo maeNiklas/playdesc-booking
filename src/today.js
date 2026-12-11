@@ -130,8 +130,24 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
   async function connectedAccounts(keys) {
     if (!keys.length) return {};
     const rows = await db.all('SELECT DISTINCT profile_url, account_id, account_name FROM linkedin_connections WHERE profile_url = ANY($1::text[])', [keys]);
+    // A LinkedIn account that is reconnected in LinkupAPI gets a new id, while the connections synced
+    // earlier keep the old one. Map them to the current account with the same name, so the person
+    // still counts as connected to the account we send from.
+    let current = null;
+    try { current = await listAccounts(); } catch { /* keep the stored ids */ }
+    const byId = new Map((current || []).map((a) => [a.id, a]));
+    const byName = new Map((current || []).filter((a) => a.name).map((a) => [String(a.name).toLowerCase(), a]));
     const out = {};
-    for (const r of rows) (out[r.profile_url] ||= []).push({ id: r.account_id, name: r.account_name || r.account_id });
+    for (const r of rows) {
+      let acc = { id: r.account_id, name: r.account_name || r.account_id };
+      if (current && !byId.has(r.account_id)) {
+        const same = r.account_name && byName.get(String(r.account_name).toLowerCase());
+        if (!same) continue; // an account that is no longer connected can't send anything
+        acc = { id: same.id, name: same.name };
+      }
+      const list = (out[r.profile_url] ||= []);
+      if (!list.some((x) => x.id === acc.id)) list.push(acc);
+    }
     return out;
   }
 
