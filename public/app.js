@@ -354,6 +354,42 @@ $('#nc-sync').addEventListener('click', () => syncNewContacts());
 $('#nc-account').addEventListener('change', loadNewContacts);
 $('#nc-kind').addEventListener('change', loadNewContacts);
 
+
+// ---------------- MCP connector ----------------
+function mcpRows(list, attr) {
+  if (!list.length) return '<p class="small muted">No connector links yet.</p>';
+  const when = (d) => (d ? new Date(d).toLocaleString() : 'never');
+  return `<table class="grid"><thead><tr><th>Name</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>${list.map((c) => `
+    <tr><td>${esc(c.name)}</td><td class="small">${esc(when(c.createdAt))}${c.createdBy ? ` · ${esc(c.createdBy)}` : ''}</td><td class="small">${esc(when(c.lastUsedAt))}</td>
+    <td><button type="button" class="small danger" ${attr}="${c.id}">Revoke</button></td></tr>`).join('')}</tbody></table>`;
+}
+
+async function loadMcp() {
+  const panel = $('#mcp-panel');
+  panel.hidden = state.me?.role !== 'admin';
+  if (panel.hidden) return;
+  try {
+    const { connectors } = await api('/mcp/connectors');
+    $('#mcp-list').innerHTML = mcpRows(connectors, 'data-mcp-revoke');
+    document.querySelectorAll('[data-mcp-revoke]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Revoke this connector link? Claude loses access straight away.')) return;
+      try { await api(`/mcp/connectors/${b.dataset.mcpRevoke}`, { method: 'DELETE' }); toast('Connector revoked'); $('#mcp-result').hidden = true; } catch (err) { toast(err.message, true); }
+      loadMcp();
+    }));
+  } catch (err) { $('#mcp-list').innerHTML = `<p class="small error">${esc(err.message)}</p>`; }
+}
+$('#mcp-new').addEventListener('click', async () => {
+  const name = prompt('Name for the connector (e.g. who uses it):', 'Claude');
+  if (name === null) return;
+  try {
+    const r = await api('/mcp/connectors', { body: { name } });
+    $('#mcp-link').value = r.url;
+    $('#mcp-result').hidden = false;
+    loadMcp();
+  } catch (err) { toast(err.message, true); }
+});
+$('#mcp-copy').addEventListener('click', () => { $('#mcp-link').select(); navigator.clipboard?.writeText($('#mcp-link').value); toast('Link copied'); });
+
 // ---------------- AI settings ----------------
 async function loadAiSettings() {
   try {
@@ -541,7 +577,7 @@ const V3_PAGES = {
   newcontacts: { section: 'page-newcontacts', load: () => openNewContacts() },
   context: { section: 'page-context', load: () => loadContext() },
   linkedin: { section: 'page-linkedin', load: () => loadLinkedinAccounts() },
-  settings: { section: 'page-settings', load: () => loadAiSettings() },
+  settings: { section: 'page-settings', load: () => { loadAiSettings(); loadMcp(); } },
   webhooks: { section: 'page-webhooks', load: () => loadWebhooks() },
   users: { section: 'page-users', load: () => loadUsers() },
 };

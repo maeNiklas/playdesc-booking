@@ -277,7 +277,43 @@ async function openCustomer(id) {
   }));
 
   renderLinkedin(d);
+  renderMcp(t.id);
 }
+
+// ---------------- MCP connector ----------------
+function mcpRows(list, attr) {
+  if (!list.length) return '<p class="small muted">No connector links yet.</p>';
+  const when = (d) => (d ? new Date(d).toLocaleString() : 'never');
+  return `<table class="grid"><thead><tr><th>Name</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>${list.map((c) => `
+    <tr><td>${esc(c.name)}</td><td class="small">${esc(when(c.createdAt))}${c.createdBy ? ` · ${esc(c.createdBy)}` : ''}</td><td class="small">${esc(when(c.lastUsedAt))}</td>
+    <td><button type="button" class="small danger" ${attr}="${c.id}">Revoke</button></td></tr>`).join('')}</tbody></table>`;
+}
+
+async function renderMcp(tenantId) {
+  $('#ad-mcp-result').hidden = true;
+  $('#ad-mcp').dataset.tenant = tenantId;
+  try {
+    const { connectors } = await api(`/admin/tenants/${tenantId}/mcp`);
+    $('#ad-mcp-list').innerHTML = mcpRows(connectors, 'data-ad-mcp-revoke');
+    document.querySelectorAll('[data-ad-mcp-revoke]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Revoke this connector link? It stops working straight away.')) return;
+      try { await api(`/admin/tenants/${tenantId}/mcp/${b.dataset.adMcpRevoke}`, { method: 'DELETE' }); toast('Connector revoked'); } catch (err) { toast(err.message, true); }
+      renderMcp(tenantId);
+    }));
+  } catch (err) { $('#ad-mcp-list').innerHTML = `<p class="small error">${esc(err.message)}</p>`; }
+}
+$('#ad-mcp-new').addEventListener('click', async () => {
+  const tenantId = $('#ad-mcp').dataset.tenant;
+  const name = prompt('Name for the connector (e.g. who uses it):', 'Claude');
+  if (name === null) return;
+  try {
+    const r = await api(`/admin/tenants/${tenantId}/mcp`, { body: { name } });
+    await renderMcp(tenantId);
+    $('#ad-mcp-link').value = r.url;
+    $('#ad-mcp-result').hidden = false;
+  } catch (err) { toast(err.message, true); }
+});
+$('#ad-mcp-copy').addEventListener('click', () => { $('#ad-mcp-link').select(); navigator.clipboard?.writeText($('#ad-mcp-link').value); toast('Link copied'); });
 
 function renderLinkedin(d) {
   const t = d.tenant;

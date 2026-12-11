@@ -251,6 +251,16 @@
                 </select>
               </label>
             </div>
+            <div class="panel" id="mcp-panel" hidden>
+              <h2>Claude connector (MCP)</h2>
+              <p class="small muted">Lets Claude (or another AI assistant that supports MCP) read your company's data in playdesc: the LinkedIn network, contacts, activity, the Today list, companies and the watch list. A connector only ever reaches your company's own data and LinkedIn accounts. In Claude: <em>Settings → Connectors → Add custom connector</em> and paste the link.</p>
+              <div id="mcp-list"></div>
+              <div id="mcp-result" hidden>
+                <p class="small"><strong>Copy the link now</strong> – it's only shown once. Anyone with the link can read your data, so treat it like a password.</p>
+                <div class="secret-box"><input id="mcp-link" readonly><button type="button" id="mcp-copy">Copy</button></div>
+              </div>
+              <div class="row"><button type="button" class="primary small" id="mcp-new">+ Create connector link</button></div>
+            </div>
           </div>
         </section>
 

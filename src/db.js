@@ -429,6 +429,16 @@ const PLATFORM_SCHEMA = `
     user_id INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS logins_tenant ON platform.logins (tenant_id, user_id);
+  CREATE TABLE IF NOT EXISTS platform.mcp_tokens (
+    id SERIAL PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES platform.tenants(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ
+  );
   CREATE TABLE IF NOT EXISTS platform.invites (
     id SERIAL PRIMARY KEY,
     tenant_id INTEGER NOT NULL REFERENCES platform.tenants(id) ON DELETE CASCADE,

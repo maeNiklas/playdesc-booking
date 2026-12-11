@@ -143,6 +143,16 @@
             </details>
           </div>
 
+          <div class="panel ad-section" id="ad-mcp">
+            <h2>Claude connector (MCP)</h2>
+            <p class="small muted">Lets Claude (or another AI assistant that supports MCP) read this customer's data in playdesc: the LinkedIn network, contacts, activity, the Today list, companies and the watch list. A connector only ever reaches this customer's own data and LinkedIn accounts. In Claude: <em>Settings → Connectors → Add custom connector</em> and paste the link.</p>
+            <div id="ad-mcp-list"></div>
+            <div id="ad-mcp-result" hidden>
+              <p class="small"><strong>Copy the link now</strong> – it's only shown once. Anyone with the link can read the customer's data, so treat it like a password.</p>
+              <div class="secret-box"><input id="ad-mcp-link" readonly><button type="button" id="ad-mcp-copy">Copy</button></div>
+            </div>
+            <button type="button" class="primary" id="ad-mcp-new">+ Create connector link</button>
+          </div>
           <div class="panel ad-section ad-danger" id="ad-danger">
             <h2>Delete customer</h2>
             <p class="muted small">Deletes the customer and <strong>all</strong> of its data – users, Context, contacts, messages and settings. It can't be undone.</p>

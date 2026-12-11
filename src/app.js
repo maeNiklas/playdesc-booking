@@ -7,6 +7,7 @@ const { csvToContacts, normalizeLinkedinUrl } = require('./csv');
 const { verifyWebhookSignature } = require('./linkup');
 const { hashPassword, verifyPassword, validateName, validatePassword, validateRole } = require('./users');
 const { parseCompanyInput, lookupResponse } = require('./companies');
+const { createMcpTokens, createMcpHandler } = require('./mcp');
 
 /**
  * Builds the Express app. getCtx() returns { db, linkup, outreach } (created once per process/cold start).
@@ -125,6 +126,17 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     if (!Array.isArray(req.body) && out[0].error) return res.status(400).json(out[0]);
     res.json(Array.isArray(req.body) ? out : out[0]);
   }));
+
+  // ---------- MCP connector (one secret link per customer, only that customer's data) ----------
+  let mcpTokensP = null;
+  const mcpTokens = async () => (mcpTokensP = mcpTokensP || getCtx.root().then(({ db }) => createMcpTokens(db)));
+  const mcpHandler = createMcpHandler({ getCtx, tokens: { resolve: async (t) => (await mcpTokens()).resolve(t) } });
+  app.all(['/mcp', '/mcp/:token'], wrap(mcpHandler));
+  const mcpOut = (req, c) => ({ id: c.id, name: c.name, createdBy: c.created_by, createdAt: c.created_at, lastUsedAt: c.last_used_at });
+  const mcpCreate = async (req, tenantId) => {
+    const { connector, token } = await (await mcpTokens()).create(tenantId, { name: (req.body || {}).name, by: req.user });
+    return { connector: mcpOut(req, connector), url: `${originOf(req)}/mcp/${token}` };
+  };
 
   // ---------- Login ----------
   const COOKIE = 'pd_session';
@@ -272,6 +284,16 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   }));
 
   const requireAdmin = (req, res, next) => (req.account.role === 'admin' ? next() : res.status(403).json({ error: 'Only admins can do this.' }));
+
+  // The customer's own MCP connectors (admins only). The link is shown once, when it is made.
+  app.get('/api/mcp/connectors', requireAdmin, wrap(async (req, res) => {
+    res.json({ connectors: (await (await mcpTokens()).list(req.tenantId)).map((c) => mcpOut(req, c)) });
+  }));
+  app.post('/api/mcp/connectors', requireAdmin, wrap(async (req, res) => res.json(await mcpCreate(req, req.tenantId))));
+  app.delete('/api/mcp/connectors/:id', requireAdmin, wrap(async (req, res) => {
+    if (!(await (await mcpTokens()).revoke(req.tenantId, toId(req.params.id)))) throw httpError(404, 'Connector not found.');
+    res.json({ ok: true });
+  }));
 
   app.get('/api/me', wrap(async (req, res) => {
     const { linkup, db, linkedin } = await getCtx(req.tenantId);
@@ -757,6 +779,19 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       if (!Array.isArray(o.account_ids)) await getCtx(o.id).catch(() => {});
     }
   };
+
+  app.get('/api/admin/tenants/:id/mcp', requirePlatformAdmin, wrap(async (req, res) => {
+    res.json({ connectors: (await (await mcpTokens()).list(toId(req.params.id))).map((c) => mcpOut(req, c)) });
+  }));
+  app.post('/api/admin/tenants/:id/mcp', requirePlatformAdmin, wrap(async (req, res) => {
+    const { tenants } = await getCtx.root();
+    if (!(await tenants.get(toId(req.params.id), { fresh: true }))) throw httpError(404, 'Customer not found.');
+    res.json(await mcpCreate(req, toId(req.params.id)));
+  }));
+  app.delete('/api/admin/tenants/:id/mcp/:cid', requirePlatformAdmin, wrap(async (req, res) => {
+    if (!(await (await mcpTokens()).revoke(toId(req.params.id), toId(req.params.cid)))) throw httpError(404, 'Connector not found.');
+    res.json({ ok: true });
+  }));
 
   app.get('/api/admin/tenants/:id', requirePlatformAdmin, wrap(async (req, res) => {
     const { tenants } = await getCtx.root();
