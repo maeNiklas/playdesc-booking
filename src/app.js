@@ -65,11 +65,33 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json(list.length === 1 ? out[list[0].name] : { customers: out });
   }));
 
+  // ---------- Sending schedule: sends queued messages while the customer's sending window is open (every 10 minutes) ----------
+  app.get('/api/cron/send', wrap(async (req, res) => {
+    if (!cronSecret || req.headers.authorization !== `Bearer ${cronSecret}`) return res.status(401).json({ error: 'Unauthorized' });
+    const started = Date.now();
+    const { tenants } = await getCtx.root();
+    const list = (await tenants.all({ fresh: true })).filter((t) => t.status === 'active');
+    const out = {};
+    for (const t of list) {
+      const left = 50000 - (Date.now() - started);
+      if (left < 3000) { out[t.name] = { skipped: 'out of time' }; continue; }
+      try { out[t.name] = await sendQueued(await getCtx(t.id), Math.min(20000, left - 2000)); }
+      catch (err) { out[t.name] = { error: err.message }; }
+    }
+    res.json({ customers: out });
+  }));
+  async function sendQueued(ctx, timeBudgetMs) {
+    const r = { messages: await ctx.prospects.sendScheduled({ timeBudgetMs }) };
+    try { r.accepted = await ctx.outreach.deliverHeld(); } catch (err) { r.acceptedError = err.message; }
+    return r;
+  }
+
   /** The daily jobs for one customer within a time budget (ms). */
   async function runScheduled(ctx, budget) {
     const t0 = Date.now();
     const left = () => budget - (Date.now() - t0);
     const r = await ctx.outreach.processWaiting();
+    try { r.queued = await sendQueued(ctx, 10000); } catch (err) { r.queuedError = err.message; }
     try { r.newContacts = await ctx.connections.syncAll(); } catch (err) { r.newContactsError = err.message; }
     try { r.network = await ctx.connections.fullSyncAll({ timeBudgetMs: Math.min(15000, Math.max(0, left() * 0.3)) }); } catch (err) { r.networkError = err.message; }
     try {
@@ -703,6 +725,30 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.post('/api/v3/messages/:id/send', wrap(async (req, res) => {
     const { prospects } = await getCtx(req.tenantId);
     res.json(await prospects.send(toId(req.params.id), { text: req.body && req.body.text, user: req.user }));
+  }));
+  app.post('/api/v3/messages/:id/unschedule', wrap(async (req, res) => {
+    const { prospects } = await getCtx(req.tenantId);
+    res.json(await prospects.unschedule(toId(req.params.id)));
+  }));
+  app.get('/api/v3/scheduled', wrap(async (req, res) => {
+    const { prospects } = await getCtx(req.tenantId);
+    res.json({ messages: await prospects.scheduledList() });
+  }));
+
+  // ---------- Sending schedule (Settings) ----------
+  app.get('/api/v3/schedule', wrap(async (req, res) => {
+    const { schedule, db } = await getCtx(req.tenantId);
+    const waiting = (await db.get("SELECT COUNT(*)::int AS n FROM prospect_messages WHERE status = 'scheduled'")).n;
+    res.json({ ...(await schedule.status()), waiting });
+  }));
+  app.put('/api/v3/schedule', requireAdmin, wrap(async (req, res) => {
+    const ctx = await getCtx(req.tenantId);
+    await ctx.schedule.save(req.body || {});
+    // When the new schedule is open now, queued messages go out right away.
+    let sent = null;
+    if ((await ctx.schedule.status()).open) sent = await sendQueued(ctx, 15000).catch((err) => ({ error: err.message }));
+    const waiting = (await ctx.db.get("SELECT COUNT(*)::int AS n FROM prospect_messages WHERE status = 'scheduled'")).n;
+    res.json({ ...(await ctx.schedule.status()), waiting, sent });
   }));
   app.post('/api/v3/messages/:id/discard', wrap(async (req, res) => {
     const { prospects } = await getCtx(req.tenantId);

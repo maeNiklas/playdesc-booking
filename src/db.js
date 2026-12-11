@@ -326,6 +326,8 @@ const SCHEMA = `
   ALTER TABLE prospect_messages ADD COLUMN IF NOT EXISTS today_item_id INTEGER REFERENCES today_items(id) ON DELETE SET NULL;
   -- What earlier contact between sender and recipient the AI took into account when writing the draft
   ALTER TABLE prospect_messages ADD COLUMN IF NOT EXISTS history_note TEXT;
+  -- Sending schedule: when a message written outside the sending hours goes out (status = scheduled)
+  ALTER TABLE prospect_messages ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ;
 
   -- Version 2: outgoing webhooks for new contacts
   CREATE TABLE IF NOT EXISTS outgoing_webhooks (

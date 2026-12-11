@@ -132,7 +132,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     // Leave out people we wrote to recently and people dismissed from this list.
     const keys = [...people.keys()];
     if (keys.length) {
-      const recent = await db.all(`SELECT DISTINCT person_key FROM prospect_messages WHERE status IN ('sent', 'sending')
+      const recent = await db.all(`SELECT DISTINCT person_key FROM prospect_messages WHERE status IN ('sent', 'sending', 'scheduled')
           AND COALESCE(sent_at, created_at) > now() - interval '${RECENTLY_CONTACTED_DAYS} days' AND person_key = ANY($1::text[])`, [keys]);
       const dismissed = await db.all('SELECT person_key FROM today_dismissed WHERE until > now() AND person_key = ANY($1::text[])', [keys]);
       for (const r of [...recent, ...dismissed]) people.delete(r.person_key);
@@ -244,7 +244,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     const keys = [...people.keys()];
     if (keys.length) {
       const known = await db.all('SELECT DISTINCT profile_url AS k FROM linkedin_connections WHERE profile_url = ANY($1::text[])', [keys]);
-      const recent = await db.all(`SELECT DISTINCT person_key AS k FROM prospect_messages WHERE status IN ('sent', 'sending')
+      const recent = await db.all(`SELECT DISTINCT person_key AS k FROM prospect_messages WHERE status IN ('sent', 'sending', 'scheduled')
           AND COALESCE(sent_at, created_at) > now() - interval '${RECENTLY_CONTACTED_DAYS} days' AND person_key = ANY($1::text[])`, [keys]);
       const dismissed = await db.all('SELECT person_key AS k FROM today_dismissed WHERE until > now() AND person_key = ANY($1::text[])', [keys]);
       for (const r of [...known, ...recent, ...dismissed]) people.delete(r.k);
@@ -345,7 +345,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         signals: typeof it.signals === 'string' ? JSON.parse(it.signals) : it.signals || [],
         accounts: connected[it.person_key] || [],
         draft: msgs.find((m) => m.status === 'draft') || null,
-        sent: msgs.find((m) => m.status === 'sent' && new Date(m.sent_at) >= new Date(list.created_at)) || null,
+        sent: msgs.find((m) => m.status === 'scheduled' || (m.status === 'sent' && new Date(m.sent_at) >= new Date(list.created_at))) || null,
         research: research ? publicResearch(research) : null,
       });
     }

@@ -59,7 +59,7 @@ function fitInviteNote(text) {
   return (end > 120 ? cut.slice(0, end + 1) : cut.slice(0, INVITE_NOTE_MAX - 1).replace(/\s+\S*$/, '') + '…').trim();
 }
 
-function createProspectsService({ db, linkup, ai, listAccounts, log = console.log }) {
+function createProspectsService({ db, linkup, ai, listAccounts, schedule = null, log = console.log }) {
   // ---------- Context documents ----------
   async function listDocs() {
     return db.all('SELECT id, name, content, enabled, created_by, updated_by, created_at, updated_at, length(content) AS size FROM context_docs ORDER BY id');
@@ -217,7 +217,7 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
         const s = byKey[p.key];
         const m = msgs.filter((x) => x.person_key === p.key);
         return { ...p, score: s ? s.score : null, reason: s?.reason || null, angle: s?.angle || null,
-          draft: m.find((x) => x.status === 'draft') || null, sent: m.find((x) => x.status === 'sent') || null };
+          draft: m.find((x) => x.status === 'draft') || null, sent: m.find((x) => x.status === 'sent' || x.status === 'scheduled') || null };
       }).filter((p) => p.score == null || p.score >= minScore)
         .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || (a.name || '').localeCompare(b.name || ''));
       if (!people.length) continue;
@@ -410,7 +410,7 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
       p.accounts = await personAccounts(p.key);
       const msgs = await db.all('SELECT * FROM prospect_messages WHERE lookup_id IS NULL AND person_key = $1 ORDER BY id DESC', [p.key]);
       p.draft = msgs.find((x) => x.status === 'draft') || null;
-      p.sent = msgs.find((x) => x.status === 'sent') || null;
+      p.sent = msgs.find((x) => x.status === 'sent' || x.status === 'scheduled') || null;
       list.push(p);
     }
     list.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || new Date(b.latest) - new Date(a.latest));
@@ -529,17 +529,36 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
     [activityId, person.key, person.name, person.profile_url, sender.id, sender.name, mode, text, r.provider, r.model, user || '']);
   }
 
-  async function send(messageId, { text, user }) {
+  /** Sends a draft – or, outside the sending schedule, queues it until the next sending window. */
+  async function send(messageId, { text, user, now = new Date() }) {
     const m = await db.get('SELECT * FROM prospect_messages WHERE id = $1', [messageId]);
     if (!m) throw httpError(404, 'The draft does not exist.');
+    if (m.status === 'scheduled') throw httpError(409, 'This message is already scheduled. Cancel the scheduling first if you want to change it.');
     if (m.status !== 'draft') throw httpError(409, 'This draft has already been sent or discarded.');
     const body = String(text ?? m.text).trim();
     if (!body) throw httpError(400, 'The text is empty.');
     if (m.mode === 'invite' && body.length > INVITE_NOTE_MAX) throw httpError(400, `A connection request note can be at most ${INVITE_NOTE_MAX} characters (now ${body.length}).`);
     if (m.mode === 'message' && body.length > MESSAGE_MAX) throw httpError(400, `The message is too long (max ${MESSAGE_MAX} characters).`);
     if (!m.profile_url) throw httpError(400, 'The person has no LinkedIn URL.');
+    if (schedule) {
+      const st = await schedule.status(now);
+      if (!st.open) {
+        if (!st.next) throw httpError(400, 'The sending schedule has no open hours. Change it under Settings → Sending schedule.');
+        const queued = await db.run(`UPDATE prospect_messages SET status = 'scheduled', text = $2, scheduled_for = $3, sent_by = $4, error = NULL
+          WHERE id = $1 AND status = 'draft'`, [messageId, body, st.next, user || '']);
+        if (!queued) throw httpError(409, 'This draft is already being sent.');
+        log(`${m.mode === 'message' ? 'Message' : 'Connection request'} to ${m.person_name} scheduled for ${st.nextText}`);
+        return { ...(await db.get('SELECT * FROM prospect_messages WHERE id = $1', [messageId])), scheduled: true, scheduledText: st.nextText };
+      }
+    }
     const claimed = await db.run("UPDATE prospect_messages SET status = 'sending', text = $2 WHERE id = $1 AND status = 'draft'", [messageId, body]);
     if (!claimed) throw httpError(409, 'This draft is already being sent.');
+    await deliver(m, body, user, 'draft');
+    return db.get('SELECT * FROM prospect_messages WHERE id = $1', [messageId]);
+  }
+
+  /** Sends a claimed (status = sending) message. On failure it goes back to `backTo` with the error. */
+  async function deliver(m, body, user, backTo) {
     try {
       if (m.mode === 'message') await linkup.sendMessageFor(m.sender_account_id, m.profile_url, body);
       else await linkup.inviteFor(m.sender_account_id, m.profile_url, body);
@@ -547,19 +566,57 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
       if (/CUSTOM_MESSAGE_TOO_LONG|message is too long/i.test(`${err.code} ${err.message}`)) {
         err.message = `LinkedIn rejected the note as too long for this account (${body.length} characters). Shorten it – a free LinkedIn account allows at most 200.`;
       }
-      await db.run("UPDATE prospect_messages SET status = 'draft', error = $2 WHERE id = $1", [messageId, String(err.message || err)]);
+      await db.run('UPDATE prospect_messages SET status = $3, error = $2 WHERE id = $1', [m.id, String(err.message || err), backTo]);
       throw err;
     }
-    await db.run("UPDATE prospect_messages SET status = 'sent', sent_at = now(), sent_by = $2, error = NULL WHERE id = $1", [messageId, user || '']);
+    await db.run("UPDATE prospect_messages SET status = 'sent', sent_at = now(), sent_by = $2, error = NULL WHERE id = $1", [m.id, user || '']);
     log(`${m.mode === 'message' ? 'Message' : 'Connection request'} sent to ${m.person_name} from ${m.sender_account_name}`);
+  }
+
+  /**
+   * Sends queued (scheduled) messages whose time has come – only while the sending schedule is open.
+   * A message that fails goes back to being a draft with the error, so it is never retried blindly.
+   */
+  async function sendScheduled({ limit = 10, timeBudgetMs = 20000, now = new Date() } = {}) {
+    const out = { sent: 0, failed: 0, waiting: 0, open: true };
+    // Messages stuck in "sending" (an interrupted function) go back in the queue after 10 minutes.
+    await db.run("UPDATE prospect_messages SET status = 'scheduled' WHERE status = 'sending' AND scheduled_for IS NOT NULL AND scheduled_for < now() - interval '10 minutes'");
+    if (schedule && !(await schedule.status(now)).open) {
+      out.open = false;
+      out.waiting = (await db.get("SELECT COUNT(*)::int AS n FROM prospect_messages WHERE status = 'scheduled'")).n;
+      return out;
+    }
+    const t0 = Date.now();
+    // The schedule is open now, so everything in the queue may go (scheduled_for is only the estimate shown to the user).
+    const rows = await db.all("SELECT * FROM prospect_messages WHERE status = 'scheduled' ORDER BY scheduled_for, id LIMIT $1", [limit]);
+    for (const m of rows) {
+      if (Date.now() - t0 > timeBudgetMs) break;
+      const claimed = await db.run("UPDATE prospect_messages SET status = 'sending' WHERE id = $1 AND status = 'scheduled'", [m.id]);
+      if (!claimed) continue;
+      try { await deliver(m, m.text, m.sent_by, 'draft'); out.sent++; }
+      catch (err) { out.failed++; log(`Scheduled message ${m.id} to ${m.person_name} failed: ${err.message}`); }
+    }
+    out.waiting = (await db.get("SELECT COUNT(*)::int AS n FROM prospect_messages WHERE status = 'scheduled'")).n;
+    return out;
+  }
+
+  /** Takes a scheduled message back to a draft so it can be edited or discarded. */
+  async function unschedule(messageId) {
+    const n = await db.run("UPDATE prospect_messages SET status = 'draft', scheduled_for = NULL WHERE id = $1 AND status = 'scheduled'", [messageId]);
+    if (!n) throw httpError(409, 'This message is no longer scheduled (it may already have been sent).');
     return db.get('SELECT * FROM prospect_messages WHERE id = $1', [messageId]);
   }
 
-  async function discard(messageId) {
-    await db.run("UPDATE prospect_messages SET status = 'discarded' WHERE id = $1 AND status = 'draft'", [messageId]);
+  async function scheduledList() {
+    return db.all(`SELECT id, person_name, profile_url, sender_account_name, mode, text, scheduled_for, sent_by AS scheduled_by, created_at
+      FROM prospect_messages WHERE status = 'scheduled' ORDER BY scheduled_for, id LIMIT 200`);
   }
 
-  return { listDocs, saveDoc, setDocEnabled, deleteDoc, contextText, scoreCompany, scorePending, list, generate, send, discard,
+  async function discard(messageId) {
+    await db.run("UPDATE prospect_messages SET status = 'discarded' WHERE id = $1 AND status IN ('draft', 'scheduled')", [messageId]);
+  }
+
+  return { listDocs, saveDoc, setDocEnabled, deleteDoc, contextText, scoreCompany, scorePending, list, generate, send, discard, sendScheduled, unschedule, scheduledList,
     scoreActivities, scoreAllActivities, activityList, dismissActivity, getActivityLevel, setActivityLevel, activityMinScore,
     generateForActivity, pendingActivityCount };
 }

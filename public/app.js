@@ -355,6 +355,97 @@ $('#nc-account').addEventListener('change', loadNewContacts);
 $('#nc-kind').addEventListener('change', loadNewContacts);
 
 
+// ---------------- Sending schedule ----------------
+const SCHED_DAYS = [['mon', 'Monday'], ['tue', 'Tuesday'], ['wed', 'Wednesday'], ['thu', 'Thursday'], ['fri', 'Friday'], ['sat', 'Saturday'], ['sun', 'Sunday']];
+function timeZones() {
+  let list = [];
+  try { list = Intl.supportedValuesOf('timeZone'); } catch { list = ['Europe/Stockholm', 'Europe/London', 'Europe/Berlin', 'Europe/Helsinki', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Asia/Singapore', 'Australia/Sydney']; }
+  if (!list.includes('UTC')) list = ['UTC', ...list];
+  return list;
+}
+function tzLabel(tz) {
+  try {
+    const off = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value || '';
+    return `${tz.replace(/_/g, ' ')} (${off.replace('GMT', 'UTC') || 'UTC'})`;
+  } catch { return tz; }
+}
+function schedNowText(d) {
+  if (!d.schedule.enabled) return '<span class="chip neutral">Off – messages are sent straight away</span>';
+  return d.open ? '<span class="chip ok">Sending window open</span>' : `<span class="chip warn">Closed – next window ${esc(d.nextText || 'never')}</span>`;
+}
+function renderSchedule(d) {
+  const s = d.schedule;
+  $('#sched-enabled').checked = s.enabled;
+  const sel = $('#sched-tz');
+  if (!sel.options.length) {
+    const zones = timeZones();
+    if (!zones.includes(s.timezone)) zones.unshift(s.timezone);
+    sel.innerHTML = zones.map((z) => `<option value="${esc(z)}">${esc(tzLabel(z))}</option>`).join('');
+  }
+  sel.value = s.timezone;
+  $('#sched-days').innerHTML = SCHED_DAYS.map(([k, name]) => {
+    const v = s.days[k];
+    return `<div class="sched-day${v.on ? '' : ' off'}" data-sched-day="${k}">
+      <label class="sched-dayname"><input type="checkbox" data-sched-on ${v.on ? 'checked' : ''}> ${name}</label>
+      <input type="time" data-sched-from value="${esc(v.from)}" step="300" aria-label="${name} from" ${v.on ? '' : 'disabled'}>
+      <span class="muted">–</span>
+      <input type="time" data-sched-to value="${esc(v.to)}" step="300" aria-label="${name} to" ${v.on ? '' : 'disabled'}>
+    </div>`;
+  }).join('');
+  $$('[data-sched-on]').forEach((c) => c.addEventListener('change', () => {
+    const row = c.closest('.sched-day');
+    row.classList.toggle('off', !c.checked);
+    row.querySelectorAll('input[type=time]').forEach((i) => (i.disabled = !c.checked));
+  }));
+  $('#sched-now').innerHTML = schedNowText(d);
+  $('#sched-panel').classList.toggle('is-off', !s.enabled);
+  const admin = state.me?.role === 'admin';
+  $$('#sched-panel input, #sched-panel select, #sched-save').forEach((el) => { if (!admin) el.disabled = true; });
+  $('#sched-status').textContent = admin ? '' : 'Only admins can change the schedule.';
+  loadScheduledQueue(d.waiting);
+}
+async function loadScheduledQueue(waiting) {
+  const box = $('#sched-queue');
+  if (!waiting) { box.innerHTML = ''; return; }
+  try {
+    const { messages } = await api('/v3/scheduled');
+    box.innerHTML = `<h3>Scheduled – waiting for the sending window (${messages.length})</h3>
+      <ul class="sched-list">${messages.map((m) => `<li>
+        <div><strong>${esc(m.person_name || 'Unknown')}</strong> <span class="muted small">${m.mode === 'message' ? 'message' : 'connection request'} from ${esc(m.sender_account_name || '')}</span>
+          <div class="small muted">Goes out ${esc(fmtDateTime(m.scheduled_for))} or as soon as the window is open</div></div>
+        <button type="button" class="small" data-sched-cancel="${m.id}">Cancel</button></li>`).join('')}</ul>`;
+    $$('[data-sched-cancel]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Cancel the scheduling? The message goes back to being a draft.')) return;
+      try { await api(`/v3/messages/${b.dataset.schedCancel}/unschedule`, { body: {} }); toast('Back to draft'); } catch (err) { toast(err.message, true); }
+      loadSchedule();
+    }));
+  } catch (err) { box.innerHTML = `<p class="small error">${esc(err.message)}</p>`; }
+}
+async function loadSchedule() {
+  try { renderSchedule(await api('/v3/schedule')); }
+  catch (err) { $('#sched-status').textContent = err.message; }
+}
+function readSchedule() {
+  const days = {};
+  $$('[data-sched-day]').forEach((row) => {
+    days[row.dataset.schedDay] = { on: row.querySelector('[data-sched-on]').checked, from: row.querySelector('[data-sched-from]').value, to: row.querySelector('[data-sched-to]').value };
+  });
+  return { enabled: $('#sched-enabled').checked, timezone: $('#sched-tz').value, days };
+}
+$('#sched-enabled').addEventListener('change', () => $('#sched-panel').classList.toggle('is-off', !$('#sched-enabled').checked));
+$('#sched-panel').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('#sched-save');
+  btn.disabled = true;
+  try {
+    const d = await api('/v3/schedule', { method: 'PUT', body: readSchedule() });
+    renderSchedule(d);
+    const sent = d.sent?.messages?.sent || 0;
+    toast(sent ? `Schedule saved – ${sent} scheduled ${sent === 1 ? 'message' : 'messages'} sent now` : 'Schedule saved');
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+});
+
 // ---------------- MCP connector ----------------
 function mcpRows(list, attr) {
   if (!list.length) return '<p class="small muted">No connector links yet.</p>';
@@ -593,7 +684,7 @@ const V3_PAGES = {
   newcontacts: { section: 'page-newcontacts', load: () => openNewContacts() },
   context: { section: 'page-context', load: () => loadContext() },
   linkedin: { section: 'page-linkedin', load: () => loadLinkedinAccounts() },
-  settings: { section: 'page-settings', load: () => { loadAiSettings(); loadMcp(); } },
+  settings: { section: 'page-settings', load: () => { loadSchedule(); loadAiSettings(); loadMcp(); } },
   webhooks: { section: 'page-webhooks', load: () => loadWebhooks() },
   users: { section: 'page-users', load: () => loadUsers() },
 };
@@ -720,7 +811,10 @@ function v3Card(it, accounts) {
       <div class="row"><button class="primary" data-v3-send="${dr.id}" data-mode="${dr.mode}">${dr.mode === 'message' ? 'Send message' : 'Send connection request'}</button>
         <button class="small" data-v3-gen="${it.id}">Rewrite</button><button class="small danger" data-v3-discard="${dr.id}">Discard</button></div>
     </div>` : '';
-  const sent = it.sent ? `<div class="pr-sent"><span class="chip ok">${it.sent.mode === 'message' ? 'Message sent' : 'Connection request sent'}</span> <span class="muted">${fmtDateTime(it.sent.sent_at)} from ${esc(it.sent.sender_account_name || '')}</span><div class="txt">${esc(it.sent.text)}</div></div>` : '';
+  const kind = it.sent?.mode === 'message' ? 'Message' : 'Connection request';
+  const sent = !it.sent ? '' : it.sent.status === 'scheduled'
+    ? `<div class="pr-sent is-scheduled"><span class="chip warn">${kind} scheduled</span> <span class="muted">goes out ${fmtDateTime(it.sent.scheduled_for)} from ${esc(it.sent.sender_account_name || '')} (outside the sending schedule now)</span> <button type="button" class="small ghost" data-v3-unschedule="${it.sent.id}">Cancel &amp; edit</button><div class="txt">${esc(it.sent.text)}</div></div>`
+    : `<div class="pr-sent"><span class="chip ok">${kind} sent</span> <span class="muted">${fmtDateTime(it.sent.sent_at)} from ${esc(it.sent.sender_account_name || '')}</span><div class="txt">${esc(it.sent.text)}</div></div>`;
   return `<article class="v3-card${it.sent ? ' is-sent' : ''}" data-v3-item="${it.id}">
     <div class="v3-card-head">
       <div class="v3-rank">${it.rank}</div>
@@ -861,7 +955,16 @@ function bindV3Events() {
     const text = $(`[data-v3-text="${id}"]`).value;
     if (!confirm(`${b.textContent}?`)) return;
     b.disabled = true; b.textContent = 'Sending…';
-    try { await api(`/v3/messages/${id}/send`, { body: { text } }); toast(b.dataset.mode === 'message' ? 'Message sent ✔' : 'Connection request sent ✔'); } catch (err) { toast(err.message, true); }
+    try {
+      const r = await api(`/v3/messages/${id}/send`, { body: { text } });
+      const what = b.dataset.mode === 'message' ? 'Message' : 'Connection request';
+      toast(r.scheduled ? `${what} scheduled – goes out ${r.scheduledText}` : `${what} sent ✔`);
+    } catch (err) { toast(err.message, true); }
+    reloadV3().catch((err) => toast(err.message, true));
+  }));
+  $$('[data-v3-unschedule]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await api(`/v3/messages/${b.dataset.v3Unschedule}/unschedule`, { body: {} }); toast('Back to draft – edit and send again'); } catch (err) { toast(err.message, true); }
     reloadV3().catch((err) => toast(err.message, true));
   }));
   $$('[data-v3-discard]').forEach((b) => b.addEventListener('click', async () => {

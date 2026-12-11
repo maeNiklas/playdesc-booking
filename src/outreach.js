@@ -7,7 +7,8 @@ const INVITE_NOTE_MAX = 200; // LinkedIn's limit for a connection request note o
 const MESSAGE_MAX = 8000;
 const BATCH_LIMIT = 25; // max waiting messages per check run (keeps the Vercel function short)
 
-function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = console.log }) {
+function createOutreachService({ db, linkup, inviteExpiryDays = 30, schedule = null, log = console.log }) {
+  const sendingAllowed = async () => !schedule || (await schedule.status()).open;
   const getContact = (id) => db.get('SELECT * FROM contacts WHERE id = $1', [id]);
   const setStatus = (status, id) =>
     db.run('UPDATE contacts SET connection_status = $1, status_checked_at = now(), updated_at = now() WHERE id = $2', [status, id]);
@@ -49,6 +50,10 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
       throw httpError(409, 'A message is already waiting for this person to accept. Cancel it first if you want to send a new one.');
     }
 
+    if (schedule) {
+      const st = await schedule.status();
+      if (!st.open) throw httpError(409, `Outside the sending schedule – nothing is sent until ${st.nextText || 'the schedule is opened'}. Change it under Settings → Sending schedule.`);
+    }
     let status = await refreshStatus(contact);
     const base = [contactId, templateId || null, messageText, inviteNote, meetingAt || null, createdBy || ''];
 
@@ -111,6 +116,7 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
       [BATCH_LIMIT]
     );
     const result = { checked: 0, sent: 0, expired: 0, errors: 0 };
+    const allowed = await sendingAllowed();
     for (const o of rows) {
       const contact = await getContact(o.contact_id);
       if (!contact || !contact.linkedin_url) {
@@ -120,7 +126,11 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
       try {
         result.checked++;
         const status = await refreshStatus(contact);
-        if (status === 'connected') {
+        if (status === 'connected' && !allowed) {
+          // Accepted, but outside the sending schedule: the message goes out on a later run inside the schedule.
+          await db.run('UPDATE outreach SET last_checked_at = now(), error = NULL WHERE id = $1', [o.id]);
+          result.held = (result.held || 0) + 1;
+        } else if (status === 'connected') {
           if (await deliverWaiting(o, contact)) result.sent++;
         } else if (isExpired(o)) {
           await db.run("UPDATE outreach SET status = 'expired', last_checked_at = now(), error = $1 WHERE id = $2",
@@ -145,6 +155,7 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
    */
   async function handleAcceptedConnections(newConnections = []) {
     const result = { matched: 0, sent: 0, errors: 0 };
+    const allowed = await sendingAllowed();
     for (const conn of newConnections) {
       const url = normalizeLinkedinUrl(conn.profile_url);
       const contact = await db.get(
@@ -155,6 +166,7 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
       result.matched++;
       await setStatus('connected', contact.id);
       const waiting = await db.all("SELECT * FROM outreach WHERE contact_id = $1 AND status = 'waiting_for_accept' ORDER BY id", [contact.id]);
+      if (!allowed) { result.held = (result.held || 0) + waiting.length; continue; } // sent by a later run inside the sending schedule
       for (const o of waiting) {
         try {
           if (await deliverWaiting(o, contact)) result.sent++;
@@ -167,12 +179,26 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, log = consol
     return result;
   }
 
+  /** Sends waiting messages to people already known to have accepted (held back by the sending schedule). No LinkedIn check needed. */
+  async function deliverHeld({ limit = 10 } = {}) {
+    const result = { sent: 0, errors: 0 };
+    if (!(await sendingAllowed())) return result;
+    const rows = await db.all(`SELECT o.* FROM outreach o JOIN contacts c ON c.id = o.contact_id
+      WHERE o.status = 'waiting_for_accept' AND c.connection_status = 'connected' ORDER BY o.id LIMIT $1`, [limit]);
+    for (const o of rows) {
+      const contact = await getContact(o.contact_id);
+      try { if (await deliverWaiting(o, contact)) result.sent++; }
+      catch (err) { result.errors++; log(`Error sending held outreach ${o.id}: ${err.message}`); }
+    }
+    return result;
+  }
+
   function isExpired(o) {
     const start = new Date(o.invite_sent_at || o.created_at).getTime();
     return Date.now() - start > inviteExpiryDays * 86400000;
   }
 
-  return { refreshStatus, startOutreach, processWaiting, handleAcceptedConnections, INVITE_NOTE_MAX };
+  return { refreshStatus, startOutreach, processWaiting, handleAcceptedConnections, deliverHeld, INVITE_NOTE_MAX };
 }
 
 function httpError(status, message) {

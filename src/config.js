@@ -13,6 +13,7 @@ const { createActivitiesService } = require('./activities');
 const { createCompaniesService } = require('./companies');
 const { createAiService } = require('./ai');
 const { createProspectsService } = require('./prospects');
+const { createScheduleService } = require('./schedule');
 const { createViewersService } = require('./viewers');
 const { createTodayService } = require('./today');
 const { createLinkedinConnectService } = require('./linkedinConnect');
@@ -143,7 +144,8 @@ function makeContextFactory(config) {
     }
     const allowed = async () => tenants.allowedAccounts((await tenants.get(t.id)) || t);
     const linkup = scopeLinkup(baseLinkup(t, tenants), allowed, t.main_account_id);
-    const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays });
+    const schedule = createScheduleService({ db });
+    const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays, schedule });
     const outgoing = createOutgoingService({ db, allowHttp: !process.env.VERCEL });
     const activities = createActivitiesService({ db, linkup });
     const connections = createConnectionsService({
@@ -157,7 +159,7 @@ function makeContextFactory(config) {
     // Customers without their own AI keys use playdesc's (customer 1) – the keys are never shown to them.
     const sharedConfig = t.id === 1 ? null : async () => (await getCtx(1)).ai.ownConfig();
     const ai = createAiService({ db, secret: config.sessionSecret, mock: config.mock, sharedConfig });
-    const prospects = createProspectsService({ db, linkup, ai, listAccounts: () => connections.linkedinAccounts() });
+    const prospects = createProspectsService({ db, linkup, ai, schedule, listAccounts: () => connections.linkedinAccounts() });
     const viewers = createViewersService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
     const linkedin = createLinkedinConnectService({
       db, client: keyClient(t, tenants), tenants, tenant: async () => (await tenants.get(t.id, { fresh: true })) || t,
@@ -165,7 +167,7 @@ function makeContextFactory(config) {
     });
     const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts(),
       activityMinScore: () => prospects.activityMinScore() });
-    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin };
+    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule };
   }
 
   async function getCtx(tenantId = 1) {

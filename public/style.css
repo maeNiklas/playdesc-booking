@@ -569,3 +569,29 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .cx-site-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .cx-site-row input { flex: 1 1 220px; min-width: 0; }
 @media (max-width: 600px) { .v3-discover-head { flex-direction: column; } }
+
+/* Sending schedule */
+.sched-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sched-head h2 { margin: 0; }
+.sched-toggle { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 10px 0; }
+.sched-toggle input { width: auto; margin: 0; }
+.sched-tz { max-width: 360px; }
+.sched-days { display: grid; gap: 6px; margin: 10px 0 12px; max-width: 460px; }
+.sched-day { display: grid; grid-template-columns: 130px 1fr auto 1fr; align-items: center; gap: 8px; }
+.sched-day input[type=time] { margin: 0; min-width: 0; }
+.sched-dayname { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; }
+.sched-dayname input { width: auto; margin: 0; }
+.sched-day.off input[type=time] { opacity: .45; }
+.sched-panel.is-off .sched-days, .sched-panel.is-off .sched-tz { opacity: .55; }
+#sched-queue h3 { font-size: 14px; margin: 16px 0 6px; }
+.sched-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.sched-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.pr-sent.is-scheduled .txt { opacity: .8; }
+@media (max-width: 520px) {
+  .sched-day { grid-template-columns: 1fr auto 1fr; }
+  .sched-day .sched-dayname { grid-column: 1 / -1; }
+}
+.sched-head .chip { white-space: normal; max-width: 100%; }
+.sched-day input[type=time] { width: 100%; box-sizing: border-box; }
+.sched-panel, .sched-days, .sched-day > * { min-width: 0; }
+#sched-tz { max-width: 100%; }

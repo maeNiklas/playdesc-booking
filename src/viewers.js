@@ -164,7 +164,7 @@ function createViewersService({ db, linkup, ai, contextText, listAccounts, log =
         viewed_account: { id: v.account_id, name: v.account_name || v.account_id }, first_seen_at: v.first_seen_at, last_seen_at: v.last_seen_at,
         score: v.score, reason: v.reason, angle: v.angle, enriched: !!v.enriched_at && !v.enrich_error,
         accounts: await personAccounts(v),
-        draft: msgs.find((x) => x.status === 'draft') || null, sent: msgs.find((x) => x.status === 'sent') || null,
+        draft: msgs.find((x) => x.status === 'draft') || null, sent: msgs.find((x) => x.status === 'sent' || x.status === 'scheduled') || null,
       });
     }
     const { n: total } = await db.get('SELECT COUNT(*)::int AS n FROM profile_viewers WHERE NOT dismissed');

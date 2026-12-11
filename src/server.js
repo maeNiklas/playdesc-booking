@@ -17,7 +17,11 @@ const tick = async () => {
   if (running) return;
   running = true;
   try {
-    const r = await (await getCtx()).outreach.processWaiting();
+    const ctx = await getCtx();
+    const q = await ctx.prospects.sendScheduled();
+    if (q.sent || q.failed) console.log(`Sending schedule: ${q.sent} sent, ${q.failed} failed, ${q.waiting} waiting`);
+    await ctx.outreach.deliverHeld();
+    const r = await ctx.outreach.processWaiting();
     if (r.checked) console.log(`Follow-up: ${r.checked} checked, ${r.sent} sent, ${r.expired} expired, ${r.errors} errors`);
   } catch (e) {
     console.error('Follow-up job failed:', e);

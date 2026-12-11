@@ -260,9 +260,26 @@
         <section id="page-settings" class="v3-page" hidden>
           <div class="page-head">
             <h1>Settings</h1>
-            <p class="muted">AI providers and how messages are written.</p>
+            <p class="muted">When messages may be sent, AI providers and how messages are written.</p>
           </div>
           <div class="settings-stack">
+            <form class="panel sched-panel" id="sched-panel">
+              <div class="sched-head">
+                <h2>Sending schedule</h2>
+                <span id="sched-now"></span>
+              </div>
+              <p class="small muted">Choose on which days and between which times messages and connection requests may leave playdesc. You can still write and click send at any time – outside these hours the message is scheduled and goes out automatically when the next sending window opens.</p>
+              <label class="sched-toggle"><input type="checkbox" id="sched-enabled"> <span>Only send within these hours</span></label>
+              <label class="small sched-tz">Time zone
+                <select id="sched-tz"></select>
+              </label>
+              <div class="sched-days" id="sched-days"></div>
+              <div class="row">
+                <button type="submit" class="primary small" id="sched-save">Save schedule</button>
+                <span class="small muted" id="sched-status"></span>
+              </div>
+              <div id="sched-queue"></div>
+            </form>
             <div class="panel" id="ai-panel">
               <h2>AI providers</h2>
               <p class="notice" id="ai-shared" hidden>No own AI key yet – playdesc's AI is used. Add your own key below to use your own account instead.</p>
