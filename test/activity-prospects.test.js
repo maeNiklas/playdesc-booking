@@ -91,7 +91,7 @@ test('a connection request is written when the sender is not connected', async (
   const draft = await svc.generateForActivity({ activityId: p1, senderAccountId: 'a1', user: 'Niklas' });
   assert.equal(draft.mode, 'invite');
   assert.deepEqual(calls[0], ['check', 'a1', KARIN]);
-  assert.ok(draft.text.length <= 300);
+  assert.ok(draft.text.length <= 200);
   await svc.send(draft.id, { user: 'Niklas' });
   assert.equal(calls.at(-1)[0], 'invite');
 });

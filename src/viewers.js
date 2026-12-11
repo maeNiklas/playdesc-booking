@@ -197,7 +197,7 @@ function createViewersService({ db, linkup, ai, contextText, listAccounts, log =
       'You write LinkedIn outreach on behalf of a person at a B2B company. Use the context documents for what the company does, who it helps and its tone of voice.',
       mode === 'message'
         ? 'Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Connect their role and company to how the sender\'s company can help, and end with one low-friction question. No subject line.'
-        : 'Write the note for a LinkedIn connection request. At most 280 characters. Give a genuine, specific reason to connect. No sales pitch, no links.',
+        : 'Write the note for a LinkedIn connection request. At most 180 characters (the hard limit on LinkedIn is 200). Give a genuine, specific reason to connect. No sales pitch, no links.',
       viewedSender
         ? 'The recipient recently viewed the sender\'s LinkedIn profile. You may mention it lightly and naturally (e.g. "thanks for stopping by my profile"), never in a creepy or pushy way.'
         : 'The recipient viewed a colleague\'s profile, not the sender\'s. Do not mention profile views.',

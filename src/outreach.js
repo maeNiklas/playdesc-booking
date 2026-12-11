@@ -3,7 +3,7 @@
 
 const { normalizeLinkedinUrl } = require('./csv');
 
-const INVITE_NOTE_MAX = 300; // LinkedIn's limit for the note on a connection request
+const INVITE_NOTE_MAX = 200; // LinkedIn's limit for a connection request note on a free account (300 with Premium) – 200 works for all
 const MESSAGE_MAX = 8000;
 const BATCH_LIMIT = 25; // max waiting messages per check run (keeps the Vercel function short)
 

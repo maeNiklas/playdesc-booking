@@ -7,7 +7,8 @@ const { httpError } = require('./outreach');
 
 const CONTEXT_MAX = 150000; // characters of context sent to the AI
 const DOC_MAX = 200000;
-const INVITE_NOTE_MAX = 300;
+// LinkedIn allows 300 characters with Premium/Sales Navigator but only 200 on a free account – 200 works for every account.
+const INVITE_NOTE_MAX = 200;
 const MESSAGE_MAX = 1900;
 const ACTIVITY_WINDOW_DAYS = 45; // only recent activities are scored and shown
 const ACTIVITY_BATCH = 12; // activities per AI request
@@ -448,7 +449,7 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
       'You write LinkedIn outreach on behalf of a person at a B2B company. Use the context documents for what the company does, who it helps and its tone of voice.',
       mode === 'message'
         ? `Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Open by referring naturally to what is happening at their company (the signal), connect it to how the sender's company can help, and end with one low-friction question. No subject line.`
-        : `Write the note for a LinkedIn connection request. At most 280 characters. Give a genuine, specific reason to connect based on the signal. No sales pitch, no links.`,
+        : `Write the note for a LinkedIn connection request. At most 180 characters (the hard limit on LinkedIn is 200). Give a genuine, specific reason to connect based on the signal. No sales pitch, no links.`,
       'Sound like a real person: plain words, no hype, no buzzwords, no flattery, no emojis, no placeholders like [Name]. Use the recipient\'s first name. Do not invent facts that are not in the inputs. Do not sign with a name.',
       languageInstruction(cfg.language),
       '',
@@ -497,7 +498,7 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
       'You write LinkedIn outreach on behalf of a person at a B2B company. Use the context documents for what the company does, who it helps and its tone of voice.',
       mode === 'message'
         ? 'Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Open by referring naturally and specifically to their recent LinkedIn activity (what they wrote, shared, commented on or reacted to), connect it to how the sender\'s company can help, and end with one low-friction question. No subject line.'
-        : 'Write the note for a LinkedIn connection request. At most 280 characters. Give a genuine, specific reason to connect based on their recent LinkedIn activity. No sales pitch, no links.',
+        : 'Write the note for a LinkedIn connection request. At most 180 characters (the hard limit on LinkedIn is 200). Give a genuine, specific reason to connect based on their recent LinkedIn activity. No sales pitch, no links.',
       'Sound like a real person: plain words, no hype, no buzzwords, no flattery, no emojis, no placeholders like [Name]. Use the recipient\'s first name. Do not say you have been "following" or "watching" them. Do not invent facts that are not in the inputs. Do not sign with a name.',
       languageInstruction(cfg.language),
       '',
@@ -543,6 +544,9 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
       if (m.mode === 'message') await linkup.sendMessageFor(m.sender_account_id, m.profile_url, body);
       else await linkup.inviteFor(m.sender_account_id, m.profile_url, body);
     } catch (err) {
+      if (/CUSTOM_MESSAGE_TOO_LONG|message is too long/i.test(`${err.code} ${err.message}`)) {
+        err.message = `LinkedIn rejected the note as too long for this account (${body.length} characters). Shorten it – a free LinkedIn account allows at most 200.`;
+      }
       await db.run("UPDATE prospect_messages SET status = 'draft', error = $2 WHERE id = $1", [messageId, String(err.message || err)]);
       throw err;
     }

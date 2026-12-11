@@ -105,7 +105,7 @@ test('the message uses the context, the profile, the signals and the conversatio
   // From Lisa (not connected): a connection request; the profile is cached, so no second fetch.
   const inv = await svc.generate({ itemId: karin.id, senderAccountId: 'a2' });
   assert.equal(inv.mode, 'invite');
-  assert.ok(inv.text.length <= 300);
+  assert.ok(inv.text.length <= 200);
   assert.equal(calls.filter((c) => c[0] === 'profile').length, 1);
   assert.match(prompts.at(-1).system, /do not mention profile views/);
 });

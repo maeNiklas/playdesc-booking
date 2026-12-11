@@ -694,7 +694,7 @@ function v3Card(it, accounts) {
   const draft = dr ? `<div class="v3-draft">
       <div class="pr-draft-head">${dr.mode === 'message' ? 'LinkedIn message' : 'Connection request note'} from ${esc(dr.sender_account_name || '')}<span>${dr.provider === 'chatgpt' ? 'Written by ChatGPT' : dr.provider === 'mock' ? 'Test mode' : 'Written by Claude'}</span></div>
       ${dr.history_note ? `<div class="v3-history-note">🗂 ${esc(dr.history_note)}</div>` : ''}
-      <textarea rows="${dr.mode === 'message' ? 6 : 4}" data-v3-text="${dr.id}" data-limit="${dr.mode === 'invite' ? 300 : 1900}">${esc(dr.text)}</textarea>
+      <textarea rows="${dr.mode === 'message' ? 6 : 4}" data-v3-text="${dr.id}" data-limit="${dr.mode === 'invite' ? (state.me.inviteNoteMax || 200) : 1900}">${esc(dr.text)}</textarea>
       <div class="counter" data-v3-count="${dr.id}"></div>
       ${dr.error ? `<div class="small error">Last attempt failed: ${esc(dr.error)}</div>` : ''}
       <div class="row"><button class="primary" data-v3-send="${dr.id}" data-mode="${dr.mode}">${dr.mode === 'message' ? 'Send message' : 'Send connection request'}</button>

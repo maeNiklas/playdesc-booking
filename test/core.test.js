@@ -92,7 +92,7 @@ test('templates are seeded on first start', async () => {
   assert.equal(templates.length, 3);
   assert.match(templates[0].body, /\{firstname\}.*\{meetingdate\}.*\{meetingtime\}/s);
   assert.match(templates[0].body, /\{booker\}/);
-  for (const t of templates) assert.ok(t.invite_note.length <= 300, `invite note too long: ${t.name}`);
+  for (const t of templates) assert.ok(t.invite_note.length <= 200, `invite note too long: ${t.name}`);
 });
 
 test('connected: the message is sent right away', async () => {
@@ -178,7 +178,7 @@ test('pending invitation: queued without a new request, and duplicates are block
 test('a note that is too long is rejected before anything is sent', async () => {
   const url = 'https://www.linkedin.com/in/d';
   const { linkup, svc, add } = await setup({ [url]: 'not_connected' });
-  await assert.rejects(svc.startOutreach({ contactId: await add(url), messageText: 'Hej', inviteNote: 'x'.repeat(301) }), /at most 300 characters/);
+  await assert.rejects(svc.startOutreach({ contactId: await add(url), messageText: 'Hej', inviteNote: 'x'.repeat(201) }), /at most 200 characters/);
   assert.equal(linkup.calls.length, 0);
 });
 

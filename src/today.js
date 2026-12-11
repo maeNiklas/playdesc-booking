@@ -365,7 +365,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       'You write LinkedIn outreach on behalf of a person at a B2B company. Use the context documents for what the company does, who it helps, and its tone of voice.',
       mode === 'message'
         ? 'Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Open with the most relevant concrete thing we know about them right now (their activity, their role), connect it to how the sender\'s company can help, and end with one low-friction question. No subject line.'
-        : 'Write the note for a LinkedIn connection request. At most 280 characters. Give a genuine, specific reason to connect based on what we know about them. No sales pitch, no links.',
+        : 'Write the note for a LinkedIn connection request. At most 180 characters (the hard limit on LinkedIn is 200). Give a genuine, specific reason to connect based on what we know about them. No sales pitch, no links.',
       'The history between the sender and the recipient decides what kind of message this is. Read it first and write the next natural message in that relationship:',
       '- If there is an earlier conversation, continue it: match its tone and level of familiarity, refer back to what was said when it helps, and never introduce the sender or the company again as if they had not met.',
       '- If the recipient wrote last, answer what they said before anything else. If they asked a question, answer it. If they said no, not now, or asked not to be contacted, respect it – write a short, gracious reply or, only if a long time has passed and there is a clear new reason, a light check-in.',

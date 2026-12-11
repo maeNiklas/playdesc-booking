@@ -42,11 +42,11 @@ async function setup(lang) {
   return { db, linkup, ai, svc, companies, lookupId: r.lookup.id };
 }
 
-test('fitInviteNote keeps notes within 300 characters', () => {
+test('fitInviteNote keeps notes within 200 characters', () => {
   assert.equal(fitInviteNote('Short note.'), 'Short note.');
   const long = 'This is a sentence. '.repeat(30);
   const fitted = fitInviteNote(long);
-  assert.ok(fitted.length <= 300);
+  assert.ok(fitted.length <= 200);
   assert.ok(fitted.endsWith('.'));
 });
 
@@ -102,7 +102,7 @@ test('generates a message for a connection and a connection request otherwise, a
   assert.equal(inv.mode, 'invite');
   assert.deepEqual(linkup.calls[0], ['check', 'a2', 'https://www.linkedin.com/in/bo']);
   assert.match(ai.prompts.at(-1).system, /connection request/);
-  await assert.rejects(svc.send(inv.id, { text: 'x'.repeat(301), user: 'N' }), /at most 300 characters/);
+  await assert.rejects(svc.send(inv.id, { text: 'x'.repeat(201), user: 'N' }), /at most 200 characters/);
   const sentInv = await svc.send(inv.id, { text: 'Hej Bo, vill gärna connecta.', user: 'Niklas' });
   assert.equal(sentInv.status, 'sent');
   assert.deepEqual(linkup.calls.at(-1), ['invite', 'a2', 'https://www.linkedin.com/in/bo', 'Hej Bo, vill gärna connecta.']);
