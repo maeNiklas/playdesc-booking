@@ -10,6 +10,7 @@ const { createOutgoingService } = require('../src/outgoing');
 const { createActivitiesService } = require('../src/activities');
 const { createCompaniesService } = require('../src/companies');
 const { hashPassword, verifyPassword } = require('../src/users');
+const { createTodayService } = require('../src/today');
 
 test('password hash', () => {
   const h = hashPassword('hemligt123');
@@ -26,6 +27,7 @@ async function startServer() {
   ctx.activities = createActivitiesService({ db, linkup, log: () => {} });
   ctx.companies = createCompaniesService({ db, linkup, listAccounts: () => ctx.connections.linkedinAccounts(), log: () => {} });
   ctx.connections = createConnectionsService({ db, linkup, onNewContacts: async (ids) => { await ctx.activities.onNewContacts(ids); await ctx.outgoing.dispatch(ids); }, log: () => {} });
+  ctx.today = createTodayService({ db, linkup, ai: null, contextText: async () => '', listAccounts: () => ctx.connections.linkedinAccounts(), log: () => {} });
   const app = createApp({ getCtx: async () => ctx, users: [{ name: 'Niklas', password: 'adminpass' }], sessionSecret: 's', serveStatic: false });
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, r));
@@ -204,6 +206,23 @@ test('Company matching: inbound webhook requires a token and responds with conta
     await call('/api/users', { cookie: admin, body: { name: 'Bo', password: 'boslosen1' } });
     const bo = await login('Bo', 'boslosen1');
     assert.equal((await call('/api/v2/companies', { cookie: bo })).status, 403);
+  } finally {
+    server.close();
+  }
+});
+
+test('Version 3 is open to every logged-in user, its setup stays admin-only', async () => {
+  const { server, call, login } = await startServer();
+  try {
+    const admin = await login('Niklas', 'adminpass');
+    await call('/api/users', { cookie: admin, body: { name: 'Bo', password: 'boslosen1' } });
+    const bo = await login('Bo', 'boslosen1');
+    const r = await call('/api/v3/today?source=all', { cookie: bo });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.list, null);
+    assert.ok(Array.isArray(r.body.accounts));
+    assert.equal((await call('/api/v2/context', { cookie: bo })).status, 403);
+    assert.equal((await call('/api/v3/today')).status, 401);
   } finally {
     server.close();
   }

@@ -72,10 +72,10 @@ const VERSION_KEY = 'pd_version';
 const getVersion = () => { try { return sessionStorage.getItem(VERSION_KEY); } catch { return null; } };
 const setVersion = (v) => { try { v ? sessionStorage.setItem(VERSION_KEY, v) : sessionStorage.removeItem(VERSION_KEY); } catch { /* ignoreras */ } };
 
-/** Efter inloggning: administratörer väljer version, användare går direkt till Meeting booked. */
+/** Efter inloggning: administratörer väljer version, användare går direkt till Version 3. */
 function enterApp() {
-  if (state.me.role !== 'admin') return showApp();
   const v = getVersion();
+  if (state.me.role !== 'admin') return v === 'v1' ? showApp() : showV3();
   if (v === 'v1') return showApp();
   if (v === 'v2') return showV2();
   if (v === 'v3') return showV3();
@@ -84,9 +84,12 @@ function enterApp() {
 function showChooser() {
   setVersion(null);
   $('.chooser-name').textContent = state.me.name.split(' ')[0];
+  $$('.admin-only').forEach((el) => (el.hidden = state.me.role !== 'admin'));
   showOnly('#chooser-view');
 }
 function showV2() {
+  if (state.me.role !== 'admin') return showV3();
+  restoreV3Pages();
   setVersion('v2');
   $('.v2-name').textContent = state.me.name;
   const [fn, ...rest] = state.me.name.split(' ');
@@ -478,7 +481,7 @@ $('#fm-form').addEventListener('submit', async (e) => {
   btn.disabled = false; btn.textContent = 'Find contacts';
   loadCompanies();
 });
-$$('[data-goto-settings]').forEach((b) => b.addEventListener('click', () => switchV2Tab('settings')));
+$$('[data-goto-settings]').forEach((b) => b.addEventListener('click', () => goPage('settings')));
 
 // ---------------- Version 2: AI settings ----------------
 async function loadAiSettings() {
@@ -673,7 +676,7 @@ function renderProspects() {
   if (pr.progress) notes.push(`<div>${esc(pr.progress)}</div>`);
   if (pr.aiError) notes.push(`<div><span class="chip bad">AI scoring failed</span> ${esc(pr.aiError)} <a href="#" data-goto="settings">Open Settings</a></div>`);
   $('#pr-notice').innerHTML = notes.join('');
-  $$('#pr-notice [data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); switchV2Tab(a.dataset.goto); }));
+  $$('#pr-notice [data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); goPage(a.dataset.goto); }));
   const total = prPending(d);
   $('#pr-score').textContent = total ? `Score ${waiting}` : 'Nothing new to score';
   $('#pr-score').disabled = !total || pr.scoring;
@@ -879,7 +882,7 @@ function bindProspectEvents() {
     try { await api(`/v2/prospects/activity/${b.dataset.paDismiss}/dismiss`, { body: {} }); } catch (err) { toast(err.message, true); }
     loadProspects();
   }));
-  $$('#pr-list [data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); switchV2Tab(a.dataset.goto); }));
+  $$('#pr-list [data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); goPage(a.dataset.goto); }));
   $$('[data-pr-text]').forEach((ta) => {
     const counter = $(`[data-pr-count="${ta.dataset.prText}"]`);
     const upd = () => { const n = ta.value.length; const lim = Number(ta.dataset.limit); counter.textContent = `${n} / ${lim}`; counter.classList.toggle('over', n > lim); };
@@ -932,21 +935,76 @@ const V3_TASKS = {
 const v3 = { task: null, data: null, open: {}, building: false, writing: false };
 function showV3() {
   setVersion('v3');
+  const admin = state.me.role === 'admin';
   $('.v3-name').textContent = state.me.name;
   $('.v3-first').textContent = state.me.name.split(' ')[0];
+  $('.v3-mock').hidden = !state.me.mock;
+  $('.v3-password').hidden = !state.me.canChangePassword;
+  $('.v3-nav').hidden = !admin;
+  $$('#v3-view .admin-only').forEach((el) => (el.hidden = !admin));
   showOnly('#v3-view');
-  let task = null;
-  try { task = sessionStorage.getItem('pd_v3task'); } catch { /* ignoreras */ }
+  let page = null; let task = null;
+  try { page = sessionStorage.getItem('pd_v3page'); task = sessionStorage.getItem('pd_v3task'); } catch { /* ignoreras */ }
+  if (admin && page && V3_PAGES[page]) return showV3Page(page);
   if (task && V3_TASKS[task]) openV3Task(task); else v3Home();
 }
 function v3Home() {
   v3.task = null;
   try { sessionStorage.removeItem('pd_v3task'); } catch { /* ignoreras */ }
+  setV3Nav('home');
   $('#v3-home').hidden = false; $('#v3-task').hidden = true;
 }
+
+// Version 3 is self-contained: the setup and source pages are the same page sections as in
+// Version 2 (same code, same data), moved into Version 3 while it is open and moved back for Version 2.
+const V3_PAGES = {
+  watched: { section: 'v2tab-watched', load: () => loadWatched() },
+  companies: { section: 'v2tab-companies', load: () => loadCompanies() },
+  newcontacts: { section: 'v2tab-newcontacts', load: () => openNewContacts() },
+  context: { section: 'v2tab-context', load: () => loadContext() },
+  linkedin: { section: 'v2tab-linkedin', load: () => loadLinkedinAccounts() },
+  settings: { section: 'v2tab-settings', load: () => { loadSettings(); loadAiSettings(); } },
+  webhooks: { section: 'v2tab-webhooks', load: () => loadWebhooks() },
+  users: { section: 'tab-users', load: () => loadUsers() },
+};
+const v3Placeholders = {};
+function restoreV3Pages() {
+  for (const [id, ph] of Object.entries(v3Placeholders)) { ph.replaceWith($('#' + id)); delete v3Placeholders[id]; }
+}
+function setV3Nav(page) {
+  $$('[data-v3-page]').forEach((b) => b.classList.toggle('active', b.dataset.v3Page === page));
+  $('.v3-main').classList.toggle('wide', page !== 'home');
+  $('#v3-pages').hidden = page === 'home';
+  try { page === 'home' ? sessionStorage.removeItem('pd_v3page') : sessionStorage.setItem('pd_v3page', page); } catch { /* ignoreras */ }
+}
+function showV3Page(page) {
+  if (page === 'home' || !V3_PAGES[page] || state.me.role !== 'admin') return v3Home();
+  const def = V3_PAGES[page];
+  const sec = $('#' + def.section);
+  if (!v3Placeholders[def.section]) {
+    const ph = document.createComment('v3:' + def.section);
+    sec.before(ph);
+    v3Placeholders[def.section] = ph;
+    $('#v3-pages').appendChild(sec);
+  }
+  $$('#v3-pages > section').forEach((x) => (x.hidden = x !== sec));
+  v3.task = null;
+  $('#v3-home').hidden = true; $('#v3-task').hidden = true;
+  setV3Nav(page);
+  window.scrollTo(0, 0);
+  def.load();
+}
+/** Opens a page in the version that is showing (links inside shared pages). */
+function goPage(tab) {
+  if (!$('#v3-view').hidden) return showV3Page(V3_PAGES[tab] ? tab : 'home');
+  switchV2Tab(tab);
+}
+$$('[data-v3-page]').forEach((b) => b.addEventListener('click', () => (b.dataset.v3Page === 'home' ? v3Home() : showV3Page(b.dataset.v3Page))));
+$('.v3-password').addEventListener('click', () => $('#change-password').click());
 async function openV3Task(task) {
   v3.task = task; v3.data = null;
   try { sessionStorage.setItem('pd_v3task', task); } catch { /* ignoreras */ }
+  setV3Nav('home');
   $('#v3-home').hidden = true; $('#v3-task').hidden = false;
   $('#v3-title').textContent = V3_TASKS[task].title;
   $('#v3-sub').textContent = '';
@@ -975,7 +1033,7 @@ async function buildV3List() {
     if (v3.task === task) { v3.data = d; renderV3(); }
   } catch (err) {
     if (v3.task === task) {
-      $('#v3-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}${/AI provider|Settings/.test(err.message) ? ' <a href="#" data-v3-v2="settings">Open Settings</a>' : ''}</div>`;
+      $('#v3-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}${/AI provider|Settings/.test(err.message) ? (state.me.role === 'admin' ? ' <a href="#" data-v3-go="settings">Open Settings</a>' : ' Ask an admin to connect the AI.') : ''}</div>`;
       bindV3Links();
     }
   }
@@ -1000,7 +1058,7 @@ function renderV3() {
   $('#v3-write-all').textContent = `Write messages to ${todo.length === items.length ? 'all' : 'the remaining'} ${todo.length}`;
   $('#v3-write-all').disabled = v3.writing;
   if (!items.length) {
-    $('#v3-list').innerHTML = `<div class="tl-empty">${esc(V3_TASKS[v3.task].empty)}</div>`;
+    $('#v3-list').innerHTML = `<div class="tl-empty">${esc(state.me.role === 'admin' ? V3_TASKS[v3.task].empty : 'Nobody stands out right now. Try again later – new signals come in during the day.')}</div>`;
     return;
   }
   const accounts = d.accounts || [];
@@ -1045,7 +1103,7 @@ function v3Card(it, accounts) {
 }
 function fmtDate(s) { const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); }
 function bindV3Links() {
-  $$('[data-v3-v2]').forEach((a) => { if (a.dataset.bound) return; a.dataset.bound = '1'; a.addEventListener('click', (e) => { e.preventDefault(); showV2(); switchV2Tab(a.dataset.v3V2); }); });
+  $$('[data-v3-go]').forEach((a) => { if (a.dataset.bound) return; a.dataset.bound = '1'; a.addEventListener('click', (e) => { e.preventDefault(); showV3Page(a.dataset.v3Go); }); });
 }
 async function v3Generate(itemId) {
   const sel = $(`[data-v3-sender="${itemId}"]`);
@@ -1302,7 +1360,8 @@ $('[data-goto-v1]').addEventListener('click', () => { setVersion('v1'); showApp(
 $$('[data-logout]').forEach((b) => b.addEventListener('click', () => $('#logout').click()));
 
 async function showApp() {
-  if (state.me.role === 'admin') setVersion('v1');
+  restoreV3Pages();
+  setVersion('v1');
   showOnly('#app-view');
   $('#user-name').textContent = state.me.name;
   const [fn, ...rest] = state.me.name.split(' ');

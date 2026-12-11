@@ -461,32 +461,32 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ ok: true });
   }));
 
-  // ---------- Version 3: "Who should I work on today?" (admins only) ----------
-  app.get('/api/v3/today', requireAdmin, wrap(async (req, res) => {
+  // ---------- Version 3: "Who should I work on today?" (all logged-in users) ----------
+  app.get('/api/v3/today', wrap(async (req, res) => {
     const { today, connections } = await getCtx();
     const source = String(req.query.source || 'all');
     const [data, accounts] = await Promise.all([req.query.list ? today.get(toId(req.query.list)) : today.latest(source), connections.linkedinAccounts().catch(() => [])]);
     res.json({ ...(data || { list: null, items: [] }), accounts });
   }));
-  app.post('/api/v3/today/build', requireAdmin, wrap(async (req, res) => {
+  app.post('/api/v3/today/build', wrap(async (req, res) => {
     const { today, connections } = await getCtx();
     const data = await today.build({ source: String((req.body || {}).source || 'all'), user: req.user });
     res.json({ ...data, accounts: await connections.linkedinAccounts().catch(() => []) });
   }));
-  app.post('/api/v3/today/items/:id/generate', requireAdmin, wrap(async (req, res) => {
+  app.post('/api/v3/today/items/:id/generate', wrap(async (req, res) => {
     const { today } = await getCtx();
     res.json(await today.generate({ itemId: toId(req.params.id), senderAccountId: (req.body || {}).senderAccountId || null, user: req.user }));
   }));
-  app.post('/api/v3/today/items/:id/dismiss', requireAdmin, wrap(async (req, res) => {
+  app.post('/api/v3/today/items/:id/dismiss', wrap(async (req, res) => {
     const { today } = await getCtx();
     await today.dismiss(toId(req.params.id));
     res.json({ ok: true });
   }));
-  app.post('/api/v3/messages/:id/send', requireAdmin, wrap(async (req, res) => {
+  app.post('/api/v3/messages/:id/send', wrap(async (req, res) => {
     const { prospects } = await getCtx();
     res.json(await prospects.send(toId(req.params.id), { text: req.body && req.body.text, user: req.user }));
   }));
-  app.post('/api/v3/messages/:id/discard', requireAdmin, wrap(async (req, res) => {
+  app.post('/api/v3/messages/:id/discard', wrap(async (req, res) => {
     const { prospects } = await getCtx();
     await prospects.discard(toId(req.params.id));
     res.json({ ok: true });

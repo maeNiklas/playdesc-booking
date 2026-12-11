@@ -26,7 +26,7 @@
     </form>
   </section>
 
-  <!-- Version chooser (admins only) -->
+  <!-- Version chooser -->
   <section id="chooser-view" class="chooser" hidden>
     <div class="chooser-inner">
       <img src="img/playdesc-logo.svg" alt="playdesc" class="logo">
@@ -35,9 +35,9 @@
         <button class="choice" data-version="v1">
           <span class="sq c-blue big">MB</span>
           <span class="choice-title">Meeting booked</span>
-          <span class="muted">Version 1 · LinkedIn follow-up for booked meetings. This is what users see.</span>
+          <span class="muted">Version 1 · LinkedIn follow-up for booked meetings.</span>
         </button>
-        <button class="choice" data-version="v2">
+        <button class="choice admin-only" data-version="v2">
           <span class="sq c-ink big">V2</span>
           <span class="choice-title">Version 2</span>
           <span class="muted">The next version of the app. Admins only.</span>
@@ -45,23 +45,38 @@
         <button class="choice" data-version="v3">
           <span class="sq c-sky big">V3</span>
           <span class="choice-title">Version 3</span>
-          <span class="muted">Pick a task – e.g. who to work on today – and send AI-written LinkedIn messages. Admins only.</span>
+          <span class="muted">Pick a task – e.g. who to work on today – and send AI-written LinkedIn messages. Everything in one place.</span>
         </button>
       </div>
       <button class="link small chooser-logout" data-logout>Log out</button>
     </div>
   </section>
 
-  <!-- Version 3 (admins only): task-based -->
+  <!-- Version 3: task-based, self-contained (setup pages are moved in from V2 at runtime) -->
   <div id="v3-view" class="v3" hidden>
     <header class="v3-top">
       <button class="v3-brand" data-v3-home title="Home"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"><span class="chip-brand">Version 3</span></button>
       <div class="v3-top-right">
         <span class="v3-name muted"></span>
+        <span class="chip warn v3-mock" hidden title="Nothing is sent to LinkedIn">Test mode</span>
+        <button class="link small v3-password" hidden>Change password</button>
         <button class="link small" data-switch-version>Switch version</button>
         <button class="link small" data-logout>Log out</button>
       </div>
     </header>
+    <nav class="v3-nav" hidden>
+      <button data-v3-page="home" class="active">Tasks</button>
+      <span class="v3-nav-sep">Sources</span>
+      <button data-v3-page="watched">Watched contacts</button>
+      <button data-v3-page="companies">Company match</button>
+      <button data-v3-page="newcontacts">New Contacts</button>
+      <span class="v3-nav-sep">Setup</span>
+      <button data-v3-page="context">Context</button>
+      <button data-v3-page="linkedin">LinkedIn Setup</button>
+      <button data-v3-page="settings">Settings</button>
+      <button data-v3-page="webhooks">Webhooks</button>
+      <button data-v3-page="users">Users</button>
+    </nav>
     <main class="v3-main">
       <section id="v3-home">
         <h1 class="v3-hello">Hi <span class="v3-first"></span>, what do you want to do?</h1>
@@ -87,7 +102,7 @@
             <span class="muted">Your connections at companies that just sent a signal.</span>
           </button>
         </div>
-        <p class="small muted v3-foot">Uses your <a href="#" data-v3-v2="context">Context</a>, <a href="#" data-v3-v2="watched">watched contacts</a>, profile viewers and <a href="#" data-v3-v2="companies">company signals</a> from Version 2.</p>
+        <p class="small muted v3-foot admin-only">Built from your <a href="#" data-v3-go="context">Context</a>, <a href="#" data-v3-go="watched">watched contacts</a>, profile viewers, <a href="#" data-v3-go="companies">company signals</a> and <a href="#" data-v3-go="newcontacts">new connections</a>. Connect LinkedIn under <a href="#" data-v3-go="linkedin">LinkedIn Setup</a> and the AI under <a href="#" data-v3-go="settings">Settings</a>.</p>
       </section>
 
       <section id="v3-task" hidden>
@@ -113,6 +128,8 @@
         </div>
         <div id="v3-list"></div>
       </section>
+
+      <div id="v3-pages" class="page"></div>
     </main>
   </div>
 
@@ -424,7 +441,7 @@ Content-Type: application/json
       <div class="sidebar-foot">
         <span id="mock-badge" class="chip warn" hidden title="Nothing is sent to LinkedIn">Test mode</span>
         <div class="me"><span class="avatar sm" id="user-avatar"></span><span id="user-name"></span></div>
-        <div class="foot-links"><button id="change-password" class="link small" hidden>Change password</button><button class="link small admin-only" data-switch-version hidden>Switch version</button><button id="logout" class="link small">Log out</button></div>
+        <div class="foot-links"><button id="change-password" class="link small" hidden>Change password</button><button class="link small" data-switch-version>Switch version</button><button id="logout" class="link small">Log out</button></div>
       </div>
     </aside>
 

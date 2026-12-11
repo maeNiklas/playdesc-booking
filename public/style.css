@@ -477,3 +477,15 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
   .v3-top { padding: 10px 16px; }
   .v3-name { display: none; }
 }
+
+/* Version 3: navigation + hosted setup pages */
+.v3-top { position: static; }
+.v3-nav { display: flex; align-items: center; gap: 4px; padding: 6px 16px; background: #fff; border-bottom: 1px solid var(--border); overflow-x: auto; position: sticky; top: 0; z-index: 5; scrollbar-width: thin; }
+.v3-nav button { background: none; border: 0; padding: 7px 11px; border-radius: 8px; font: inherit; font-size: 13.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.v3-nav button:hover { background: var(--hover); color: var(--ink); }
+.v3-nav button.active { background: var(--ink); color: #fff; }
+.v3-nav-sep { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 0 4px 0 14px; white-space: nowrap; border-left: 1px solid var(--border); margin-left: 6px; }
+.v3-main.wide { max-width: 1240px; }
+#v3-pages { padding: 0; max-width: none; }
+#v3-pages > section { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+@media (max-width: 640px) { #v3-pages > section { padding: 14px; } }
