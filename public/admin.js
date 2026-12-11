@@ -103,16 +103,21 @@ async function showList() {
   $('#ad-detail').hidden = true;
   $('#ad-crumb').textContent = 'Customers';
   const body = $('#ad-table tbody');
-  body.innerHTML = '<tr><td colspan="8" class="empty-row">Loading…</td></tr>';
+  body.innerHTML = '<tr><td colspan="9" class="empty-row">Loading…</td></tr>';
   try {
-    const { tenants } = await api('/admin/tenants');
+    const { tenants, pricing } = await api('/admin/tenants');
     setOwnName(tenants.find((t) => t.own)?.name);
-    $('#ad-count').textContent = `${tenants.length} ${tenants.length === 1 ? 'customer' : 'customers'}. Each has its own copy of the app: its own users, Context, contacts, LinkedIn accounts and settings.`;
+    const paying = tenants.filter((t) => t.billing && t.status === 'active');
+    const mrr = paying.reduce((n, t) => n + t.billing.monthly, 0);
+    $('#ad-count').textContent = `${tenants.length} ${tenants.length === 1 ? 'customer' : 'customers'} · ${paying.length} paying, ${kr(mrr)} per month in total`
+      + (pricing ? ` (${kr(pricing.base)}/month incl. ${pricing.included} LinkedIn accounts, ${kr(pricing.extra)}/month per extra account).` : '.')
+      + ' Each has its own copy of the app: its own users, Context, contacts, LinkedIn accounts and settings.';
     body.innerHTML = tenants.map((t) => {
       const [lbl, cls] = STATUS[t.status] || [t.status, 'neutral'];
       return `<tr class="ad-row" data-id="${t.id}">
         <td><strong>${esc(t.name)}</strong>${t.own ? ' <span class="chip info">You</span>' : ''}<div class="muted small">${t.contactName || t.contactEmail ? esc([t.contactName, t.contactEmail].filter(Boolean).join(' · ')) : `Added ${esc(fmtDay(t.createdAt))}`}</div></td>
         <td>${planChip(t)}</td>
+        <td>${priceCell(t)}</td>
         <td><span class="chip ${cls}">${lbl}</span></td>
         <td>${t.users}</td>
         <td>${t.pendingInvites || '<span class="muted">–</span>'}</td>
@@ -125,12 +130,19 @@ async function showList() {
     $$('[data-open-app]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openApp(b.dataset.openApp); }));
     $$('.ad-row').forEach((r) => r.addEventListener('click', () => openCustomer(Number(r.dataset.id))));
   } catch (err) {
-    body.innerHTML = `<tr><td colspan="8" class="empty-row">${esc(err.message)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="9" class="empty-row">${esc(err.message)}</td></tr>`;
   }
 }
 $('[data-ad-nav="list"]').addEventListener('click', showList);
 $('#ad-back').addEventListener('click', showList);
 
+const kr = (n) => `${Number(n).toLocaleString('sv-SE')} kr`;
+/** The monthly price: base fee incl. N accounts, plus each extra account. */
+function priceCell(t) {
+  if (!t.billing) return '<span class="muted">–</span>';
+  const b = t.billing;
+  return `<strong>${kr(b.monthly)}</strong><div class="muted small">${b.extraAccounts ? `${kr(b.base)} + ${b.extraAccounts} × ${kr(b.extra)}` : `up to ${b.included} accounts`}</div>`;
+}
 const planChip = (t) => (t.own ? '<span class="muted">–</span>' : t.plan === 'free' ? '<span class="chip neutral">Free</span>' : '<span class="chip ok">Paid</span>');
 
 // ---------- New customer / edit details (one form) ----------
@@ -228,7 +240,7 @@ async function openCustomer(id) {
   $('#ad-d-name').innerHTML = `${esc(t.name)} <span class="chip ${(STATUS[t.status] || [])[1] || 'neutral'}">${(STATUS[t.status] || [t.status])[0]}</span>`;
   $('#ad-d-meta').textContent = t.own
     ? `This is ${t.name}, your own company – your own copy of the app.`
-    : [`${t.plan === 'free' ? 'Free' : 'Paid'} account`, [t.contactName, t.contactEmail].filter(Boolean).join(', '),
+    : [`${t.plan === 'free' ? 'Free' : 'Paid'} account${t.billing ? ` – ${kr(t.billing.monthly)}/month (${t.billing.accounts} LinkedIn ${t.billing.accounts === 1 ? 'account' : 'accounts'})` : ''}`, [t.contactName, t.contactEmail].filter(Boolean).join(', '),
       `added ${fmtDay(t.createdAt)}${t.createdBy ? ' by ' + t.createdBy : ''}`].filter(Boolean).join(' · ') + (t.notes ? ` · ${t.notes}` : '');
   $('#ad-d-status').textContent = t.status === 'paused' ? 'Activate' : 'Pause';
   $('#ad-d-status').hidden = t.own;

@@ -66,6 +66,10 @@ async function loadLinkedinAccounts() {
     const { accounts, total, activeAccountId } = await api('/v2/linkedin/accounts');
     const connected = accounts.filter((a) => a.status === 'connected').length;
     $('#li-count').textContent = `${total} ${total === 1 ? 'account' : 'accounts'} linked to LinkupAPI · ${connected} connected`;
+    const b = state.me?.billing;
+    const liCount = accounts.filter((a) => a.platform === 'linkedin').length;
+    if (b) { b.accounts = liCount; $('#li-billing').innerHTML = billingText(b, liCount); }
+    $('#li-billing').hidden = !b;
     const mine = new Set((state.me.linkedin?.accounts || []).map((a) => a.id));
     $('#li-mine').innerHTML = mine.size ? '' : 'You haven\'t connected your own LinkedIn yet. <button class="small primary" data-li-connect>Connect my LinkedIn</button>';
     body.innerHTML = accounts.map((a) => {
@@ -110,7 +114,20 @@ $('#li-refresh').addEventListener('click', loadLinkedinAccounts);
 $('#li-connect').addEventListener('click', () => startLinkedinConnect());
 
 // ---------------- Connect your own LinkedIn (LinkupAPI's hosted page) ----------------
+const kr = (n) => `${Number(n).toLocaleString('sv-SE')} kr`;
+/** The subscription and what connecting one more LinkedIn account would cost (paying customers only). */
+function billingText(b, accounts = b.accounts) {
+  const extra = Math.max(0, accounts - b.included);
+  const monthly = b.base + extra * b.extra;
+  return `Your subscription: <strong>${kr(b.base)}/month</strong> including up to ${b.included} LinkedIn accounts, then ${kr(b.extra)}/month per extra account. `
+    + `You have ${accounts} ${accounts === 1 ? 'account' : 'accounts'}${extra ? ` (${extra} extra)` : ''} – <strong>${kr(monthly)}/month</strong>.`;
+}
 async function startLinkedinConnect(reconnectAccountId) {
+  const b = state.me?.billing;
+  if (b && !reconnectAccountId && b.accounts >= b.included) {
+    const now = b.base + Math.max(0, b.accounts - b.included) * b.extra;
+    if (!confirm(`Your subscription includes ${b.included} LinkedIn accounts and you already have ${b.accounts}.\n\nConnecting one more adds ${kr(b.extra)} per month (from ${kr(now)} to ${kr(now + b.extra)} per month).\n\nContinue?`)) return;
+  }
   try {
     const { url } = await api('/linkedin/connect', { body: reconnectAccountId ? { reconnectAccountId } : {} });
     location.href = url; // LinkupAPI's page – it sends the user back to /?linkedin=done

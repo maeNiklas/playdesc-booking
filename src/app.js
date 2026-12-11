@@ -1,6 +1,7 @@
 const express = require('express');
 const { createMailer, inviteEmail } = require('./email');
 const crypto = require('node:crypto');
+const { PRICING, billingFor } = require('./pricing');
 const path = require('node:path');
 const { httpError, INVITE_NOTE_MAX } = require('./outreach');
 const { csvToContacts, normalizeLinkedinUrl } = require('./csv');
@@ -356,6 +357,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       customer: { id: req.tenant.id, name: req.tenant.name }, platformAdmin: req.account.platformAdmin,
       linkedin: { accounts: myLinkedin, needsConnect: !myLinkedin.length && !viewingCustomer },
       home: req.account.platformAdmin ? { id: 1, name: ((await (await getCtx.root()).tenants.get(1)) || {}).name || '' } : null,
+      billing: billingFor(req.tenant),
       mock: !!linkup.mock, inviteNoteMax: INVITE_NOTE_MAX, webhook: webhook ? { url: webhook.value, since: webhook.updated_at } : null,
     });
   }));
@@ -874,6 +876,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     id: t.id, name: t.name, status: t.status, createdAt: t.created_at, createdBy: t.created_by,
     accountIds: t.account_ids, mainAccountId: t.main_account_id, ownLinkupKey: !!t.linkup_api_key, own: t.id === 1,
     plan: t.plan || 'paid', contactName: t.contact_name || '', contactEmail: t.contact_email || '', notes: t.notes || '',
+    billing: billingFor(t),
   });
   const originOf = (req) => appUrl || `${isHttps(req) ? 'https' : 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
 
@@ -902,7 +905,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       try { lastLogin = (await (await getCtx(t.id)).db.get('SELECT MAX(last_login_at) AS at FROM users')).at; } catch { /* schema missing */ }
       list.push({ ...publicTenant(t), users: byT(counts, t.id) + (t.id === 1 ? users.length : 0), pendingInvites: byT(invites, t.id), lastLogin });
     }
-    res.json({ tenants: list, me: req.user, current: req.tenantId });
+    res.json({ tenants: list, me: req.user, current: req.tenantId, pricing: PRICING });
   }));
 
   app.post('/api/admin/tenants', requirePlatformAdmin, wrap(async (req, res) => {
