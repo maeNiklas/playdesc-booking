@@ -615,3 +615,6 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .lim-note { margin: 8px 0 0; }
 .lim-row strong { white-space: nowrap; }
 .lim-source { margin: -4px 0 6px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.lim-card-head { flex-wrap: nowrap; }
+.lim-card-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lim-card-head .chip { flex-shrink: 0; }

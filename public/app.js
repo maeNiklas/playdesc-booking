@@ -691,14 +691,16 @@ function limitMeter(m, what) {
 function limitCard(a, plans, admin) {
   const scheduled = a.invites.scheduled + a.messages.scheduled;
   const fromLinkedin = a.planSource === 'linkedin';
-  const label = `${plans[a.plan].label}${a.subscription ? ` – ${a.subscription}` : ''}`;
+  // Short status on the chip; LinkedIn's full plan name is in the tooltip.
+  const sub = a.subscription || '';
+  const label = a.plan !== 'premium' ? 'Free' : /sales nav/i.test(sub) ? 'Sales Navigator' : /recruiter/i.test(sub) ? 'Recruiter' : 'Premium';
   const when = a.checkedAt ? fmtDateTime(a.checkedAt) : '';
   const source = fromLinkedin
     ? `<span class="small muted">Read from LinkedIn ${esc(when)}</span>`
     : a.planSource === 'manual' ? '<span class="small muted">Set by hand</span>' : '<span class="small muted">Not checked yet</span>';
   const pick = admin && !fromLinkedin
     ? `<select data-lim-plan="${esc(a.id)}" aria-label="LinkedIn plan for ${esc(a.name)}">${Object.entries(plans).map(([k, v]) => `<option value="${k}" ${k === a.plan ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`
-    : `<span class="chip ${a.plan === 'premium' ? 'ok' : 'neutral'}">${esc(label)}</span>`;
+    : `<span class="chip ${a.plan === 'premium' ? 'ok' : 'neutral'}"${sub ? ` title="${esc(sub)}"` : ''}>${esc(label)}</span>`;
   return `<div class="lim-card">
     <div class="lim-card-head"><strong>${esc(a.name)}</strong>${pick}</div>
     <div class="lim-source">${source}${admin ? ` <button type="button" class="link small" data-lim-check="${esc(a.id)}">Check again</button>` : ''}</div>

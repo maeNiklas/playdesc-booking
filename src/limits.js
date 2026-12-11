@@ -3,14 +3,14 @@
 
 const PLANS = {
   premium: {
-    label: 'Premium / paid LinkedIn',
+    label: 'Premium',
     invites: [{ period: 'day', limit: 100, label: 'today' }, { period: 'week', limit: 200, label: 'last 7 days' }],
     messages: [{ period: 'day', limit: 50, label: 'today' }],
     note: 'Up to 80–100 connection requests a day and about 200 a week. Notes up to 300 characters.',
     noteMax: 300,
   },
   free: {
-    label: 'Free LinkedIn',
+    label: 'Free',
     invites: [{ period: 'month', limit: 5, label: 'last 30 days (with a note)' }, { period: 'week', limit: 150, label: 'last 7 days' }],
     messages: [{ period: 'day', limit: 50, label: 'today' }],
     note: 'A free account can send only about 5 connection requests with a note a month (about 150 a week without a note). Notes up to 200 characters.',
