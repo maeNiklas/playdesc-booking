@@ -43,6 +43,30 @@
     </form>
   </section>
 
+  <!-- First step: connect your own LinkedIn -->
+  <section id="connect-view" class="login" hidden>
+    <div class="login-card connect-card">
+      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"></div>
+      <ol class="connect-steps"><li class="done">Account created</li><li class="current">Connect LinkedIn</li><li>Find people to contact</li></ol>
+      <h1 id="connect-title">Connect your LinkedIn</h1>
+      <div id="connect-body">
+        <p class="muted">playdesc finds the people worth contacting and sends your messages <strong>from your own LinkedIn account</strong>. Connect it first – it takes a minute.</p>
+        <ul class="connect-points small">
+          <li>You sign in on <strong>LinkupAPI's secure page</strong>, our LinkedIn partner. Your LinkedIn password never reaches playdesc.</li>
+          <li>Have your phone ready if LinkedIn asks for a verification code.</li>
+          <li>Nothing is sent without you clicking <em>Send</em>.</li>
+        </ul>
+        <button id="connect-go" class="primary block">Connect LinkedIn</button>
+        <div id="connect-claim" hidden>
+          <p class="small muted connect-or">Already connected by playdesc? Pick your account:</p>
+          <div id="connect-claim-list" class="connect-claim-list"></div>
+        </div>
+      </div>
+      <p class="error" id="connect-error"></p>
+      <div class="connect-foot"><button class="link small" id="connect-later">Do it later</button><button class="link small" id="connect-logout">Log out</button></div>
+    </div>
+  </section>
+
   <!-- The app -->
   <div id="v3-view" class="shell v3" hidden>
     <aside class="sidebar">
@@ -236,15 +260,16 @@
               <h1>LinkedIn Setup</h1>
               <p class="muted" id="li-count">Accounts connected to LinkupAPI.</p>
             </div>
-            <button id="li-refresh">Refresh</button>
+            <div class="ad-head-actions"><button id="li-connect" class="primary">+ Connect a LinkedIn account</button><button id="li-refresh">Refresh</button></div>
           </div>
+          <div id="li-mine" class="notice"></div>
           <div class="table-wrap">
             <table class="grid" id="li-table">
-              <thead><tr><th>Account</th><th>Platform</th><th>Status</th><th>Country</th><th>Licences</th><th>Connected</th><th>Last updated</th></tr></thead>
+              <thead><tr><th>Account</th><th>Belongs to</th><th>Status</th><th>Country</th><th>Licences</th><th>Connected</th><th></th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
-          <p class="small muted" style="margin-top:10px">The account marked <strong>Main account</strong> is the default sender of messages and connection requests (LINKUP_ACCOUNT_ID in Vercel).</p>
+          <p class="small muted" style="margin-top:10px">Each person connects their own LinkedIn and sends from it by default. The account marked <strong>Main account</strong> is used for searches and background work. If LinkedIn logs an account out, click <em>Reconnect</em>.</p>
         </section>
 
         <section id="page-webhooks" class="v3-page" hidden>

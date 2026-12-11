@@ -183,6 +183,35 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ name: session.name });
   }));
 
+  // ---------- LinkedIn connection (LinkupAPI's hosted page) ----------
+  // LinkupAPI calls this when a user has connected an account. It isn't signed, so we only act on
+  // links we created and ask LinkupAPI itself whether the link was really used.
+  app.post('/api/linkup/connected', wrap(async (req, res) => {
+    const tid = Number(req.query.t) || 0;
+    const linkId = String((req.body || {}).link_id || req.headers['x-linkup-link-id'] || '');
+    try {
+      const { tenants } = await getCtx.root();
+      if (tid && linkId && await tenants.get(tid)) await (await getCtx(tid)).linkedin.callback(linkId);
+    } catch (err) { console.error('LinkedIn connect callback:', err.message); }
+    res.json({ ok: true });
+  }));
+  // Test mode only: stands in for LinkupAPI's hosted page.
+  app.get('/api/linkup-mock/connect/:id', wrap(async (req, res) => {
+    const { linkup } = await getCtx(1);
+    if (!linkup.mock) return res.status(404).json({ error: 'Not found' });
+    res.type('html').send(`<!doctype html><meta name="viewport" content="width=device-width"><title>Connect LinkedIn (test mode)</title>
+      <body style="font-family:system-ui;max-width:420px;margin:60px auto;padding:0 16px">
+      <h1>Connect LinkedIn</h1><p>Test mode – this stands in for LinkupAPI's page, where you'd sign in to LinkedIn.</p>
+      <form method="post" action="/api/linkup-mock/connect/${encodeURIComponent(req.params.id)}"><label>LinkedIn email <input name="email" value="me@example.com"></label>
+      <p><button id="mock-signin">Sign in to LinkedIn</button></p></form></body>`);
+  }));
+  app.post('/api/linkup-mock/connect/:id', express.urlencoded({ extended: false }), wrap(async (req, res) => {
+    const { linkup } = await getCtx(1);
+    if (!linkup.mock) return res.status(404).json({ error: 'Not found' });
+    const back = linkup.mockCompleteConnectLink(req.params.id, (req.body || {}).email);
+    res.redirect(303, back || '/');
+  }));
+
   // ---------- Invitations (no login: the link itself is the key) ----------
   app.get('/api/invite/:token', wrap(async (req, res) => {
     const { tenants } = await getCtx.root();
@@ -242,11 +271,15 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   const requireAdmin = (req, res, next) => (req.account.role === 'admin' ? next() : res.status(403).json({ error: 'Only admins can do this.' }));
 
   app.get('/api/me', wrap(async (req, res) => {
-    const { linkup, db } = await getCtx(req.tenantId);
+    const { linkup, db, linkedin } = await getCtx(req.tenantId);
     const webhook = await db.get("SELECT value, updated_at FROM settings WHERE key = 'webhook_url'");
+    const myLinkedin = await linkedin.mine(linkedin.userKeyOf(req.account));
+    // Everyone starts by connecting their own LinkedIn – except playdesc's admin looking at a customer.
+    const viewingCustomer = req.account.platformAdmin && req.tenantId !== 1;
     res.json({
       name: req.user, role: req.account.role, canChangePassword: !req.account.fixed,
       customer: { id: req.tenant.id, name: req.tenant.name }, platformAdmin: req.account.platformAdmin,
+      linkedin: { accounts: myLinkedin, needsConnect: !myLinkedin.length && !viewingCustomer },
       mock: !!linkup.mock, inviteNoteMax: INVITE_NOTE_MAX, webhook: webhook ? { url: webhook.value, since: webhook.updated_at } : null,
     });
   }));
@@ -261,15 +294,44 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ ok: true });
   }));
 
+  // ---------- Each user's own LinkedIn ----------
+  app.get('/api/linkedin/me', wrap(async (req, res) => {
+    const { linkedin, connections } = await getCtx(req.tenantId);
+    const accounts = await linkedin.mine(linkedin.userKeyOf(req.account));
+    const unclaimed = await linkedin.unclaimed(() => connections.linkedinAccounts()).catch(() => []);
+    res.json({ accounts, unclaimed });
+  }));
+  app.post('/api/linkedin/connect', wrap(async (req, res) => {
+    const { linkedin } = await getCtx(req.tenantId);
+    const reconnect = (req.body || {}).reconnectAccountId ? String(req.body.reconnectAccountId).slice(0, 100) : null;
+    res.json(await linkedin.start({ account: req.account, origin: origin(req), reconnectAccountId: reconnect }));
+  }));
+  app.post('/api/linkedin/connect/complete', wrap(async (req, res) => {
+    const { linkedin } = await getCtx(req.tenantId);
+    res.json(await linkedin.complete({ account: req.account }));
+  }));
+  app.post('/api/linkedin/claim', wrap(async (req, res) => {
+    const { linkedin, connections } = await getCtx(req.tenantId);
+    const accountId = String((req.body || {}).accountId || '').slice(0, 100);
+    res.json({ account: await linkedin.claim({ account: req.account, accountId, listAccounts: () => connections.linkedinAccounts() }) });
+  }));
+  app.delete('/api/linkedin/owners/:accountId', requireAdmin, wrap(async (req, res) => {
+    const { linkedin } = await getCtx(req.tenantId);
+    await linkedin.release(String(req.params.accountId).slice(0, 100));
+    res.json({ ok: true });
+  }));
+
   // ---------- Version 2: LinkedIn Setup (admins only) ----------
   app.get('/api/v2/linkedin/accounts', requireAdmin, wrap(async (req, res) => {
-    const { linkup } = await getCtx(req.tenantId);
+    const { linkup, linkedin } = await getCtx(req.tenantId);
     const { items, total } = await linkup.listAccounts();
+    const owners = new Map((await linkedin.owners()).map((o) => [o.account_id, o.user_name]));
     res.json({
       total,
       activeAccountId: linkup.accountId || null,
       accounts: items.map((a) => ({
         id: a.account_id,
+        owner: owners.get(a.account_id) || null,
         name: a.account_name || '',
         platform: a.platform || '',
         status: a.status || (a.is_active ? 'connected' : 'disconnected'),

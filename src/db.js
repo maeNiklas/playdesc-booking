@@ -360,6 +360,27 @@ const SCHEMA = `
     value TEXT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
+
+  -- Which user a LinkedIn account belongs to, and the hosted connection links users start.
+  CREATE TABLE IF NOT EXISTS linkedin_owners (
+    account_id TEXT PRIMARY KEY,
+    user_key TEXT NOT NULL,
+    user_name TEXT NOT NULL DEFAULT '',
+    account_name TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS linkedin_owners_user ON linkedin_owners (user_key);
+  CREATE TABLE IF NOT EXISTS linkedin_connect_links (
+    link_id TEXT PRIMARY KEY,
+    user_key TEXT NOT NULL,
+    user_name TEXT NOT NULL DEFAULT '',
+    reconnect_account_id TEXT,
+    account_id TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at TIMESTAMPTZ
+  );
+  CREATE INDEX IF NOT EXISTS linkedin_connect_links_user ON linkedin_connect_links (user_key, created_at DESC);
 `;
 
 /** Platform tables (customers, logins, invites) – shared by all customers, always schema-qualified. */

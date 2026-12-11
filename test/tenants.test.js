@@ -177,3 +177,63 @@ test('making a new list first judges all new activity against the Context', asyn
     assert.equal((await call('/api/v3/activity-level', { cookie: niklas })).body.level, 6);
   } finally { server.close(); }
 });
+
+test('a new user connects their own LinkedIn first; it joins their customer only', async () => {
+  const { server, call, login, getCtx } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const { tenant } = (await call('/api/admin/tenants', { cookie: niklas, body: { name: 'Nova AB' } })).body;
+    const inv = (await call(`/api/admin/tenants/${tenant.id}/invites`, { cookie: niklas, body: { name: 'Nora' } })).body;
+    const acc = await call(`/api/invite/${inv.link.split('invite=')[1]}`, { body: { name: 'Nora Nova', password: 'norapass1' } });
+    const nora = acc.cookie;
+    let me = (await call('/api/me', { cookie: nora })).body;
+    assert.equal(me.linkedin.needsConnect, true);
+    assert.deepEqual((await call('/api/linkedin/me', { cookie: nora })).body.unclaimed, [], "another customer's accounts aren't offered");
+
+    const { url } = (await call('/api/linkedin/connect', { cookie: nora, body: {} })).body;
+    assert.match(url, /\/api\/linkup-mock\/connect\//);
+    // The hosted page: the user signs in, LinkupAPI sends them back.
+    const done = await fetch(url, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'email=nora%40nova.se' });
+    assert.equal(done.status, 303);
+    assert.match(done.headers.get('location'), /\/\?linkedin=done$/);
+    const r = (await call('/api/linkedin/connect/complete', { cookie: nora, body: {} })).body;
+    assert.equal(r.status, 'connected');
+    assert.equal(r.account.name, 'nora@nova.se');
+    me = (await call('/api/me', { cookie: nora })).body;
+    assert.equal(me.linkedin.needsConnect, false);
+    assert.deepEqual(me.linkedin.accounts.map((a) => a.name), ['nora@nova.se']);
+
+    const t = await (await getCtx.root()).tenants.get(tenant.id, { fresh: true });
+    assert.deepEqual(t.account_ids, [r.account.id]);
+    assert.equal(t.main_account_id, r.account.id);
+    const novaAcc = (await call('/api/v2/linkedin/accounts', { cookie: nora })).body;
+    assert.deepEqual(novaAcc.accounts.map((a) => [a.id, a.owner]), [[r.account.id, 'Nora Nova']]);
+    const pdAcc = (await call('/api/v2/linkedin/accounts', { cookie: niklas })).body;
+    assert.ok(!pdAcc.accounts.some((a) => a.id === r.account.id), 'playdesc no longer sees the customer account');
+  } finally { server.close(); }
+});
+
+test('users can pick an already connected account once; LinkupAPI callback also completes a link', async () => {
+  const { server, call, login } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const lisa = await login('Lisa', 'lisapass');
+    assert.equal((await call('/api/me', { cookie: niklas })).body.linkedin.needsConnect, true);
+    const { unclaimed } = (await call('/api/linkedin/me', { cookie: niklas })).body;
+    assert.deepEqual(unclaimed.map((a) => a.id), ['mock-account'], 'only connected accounts nobody owns');
+    assert.equal((await call('/api/linkedin/claim', { cookie: niklas, body: { accountId: 'mock-account' } })).status, 200);
+    assert.equal((await call('/api/me', { cookie: niklas })).body.linkedin.needsConnect, false);
+    assert.equal((await call('/api/linkedin/claim', { cookie: lisa, body: { accountId: 'mock-account' } })).status, 409);
+
+    // Lisa connects; she closes the tab before coming back – LinkupAPI's callback records it.
+    const { url, linkId } = (await call('/api/linkedin/connect', { cookie: lisa, body: {} })).body;
+    await fetch(url, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'email=lisa%40pd.se' });
+    assert.equal((await call('/api/linkup/connected?t=1', { body: { link_id: 'unknown' } })).status, 200);
+    await call('/api/linkup/connected?t=1', { body: { link_id: linkId } });
+    const me = (await call('/api/me', { cookie: lisa })).body;
+    assert.deepEqual(me.linkedin.accounts.map((a) => a.name), ['lisa@pd.se']);
+    // Only admins unlink
+    assert.equal((await call(`/api/linkedin/owners/${me.linkedin.accounts[0].id}`, { cookie: niklas, method: 'DELETE' })).status, 200);
+    assert.equal((await call('/api/me', { cookie: lisa })).body.linkedin.needsConnect, true);
+  } finally { server.close(); }
+});

@@ -119,6 +119,18 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
       const data = await call('profiles', null, null, { account_id: forAccountId, action: 'get_reactions', params: { profile_url: profileUrl, count } });
       return data.reactions || [];
     },
+    /** A single-use page on LinkupAPI where a user connects their own LinkedIn (sign-in and 2FA there). Free. */
+    async createConnectLink(params) {
+      return call('accounts/connect-link', null, null, params);
+    },
+    /** Status of a connection link: pending | checkpoint | used | expired, with account_id once connected. */
+    async getConnectLink(linkId) {
+      return get(`/accounts/connect-link/${encodeURIComponent(linkId)}`);
+    },
+    /** One account's details and status. Free. */
+    async getAccount(id) {
+      return get(`/accounts/${encodeURIComponent(id)}`);
+    },
     /** All accounts (LinkedIn, email, WhatsApp …) linked to the API key. Free call. */
     async listAccounts() {
       const data = await get('/accounts?count=500');
@@ -203,6 +215,14 @@ function createMockClient({ log = console.log } = {}) {
   const mockCalls = {};
   const accepted = new Set();
   const invited = new Set();
+  // Test mode: accounts and connection links made with the hosted connection page.
+  const mockAccounts = [
+    { account_id: 'mock-account', platform: 'linkedin', account_name: 'niklas@example.com', is_active: true, status: 'connected', country: 'SE',
+      created_at: '2026-11-26T08:27:15Z', updated_at: '2026-11-26T08:28:01Z', sales_nav: { connected: false }, recruiter: { connected: false }, proxy: { mode: 'managed' } },
+    { account_id: 'mock-account-2', platform: 'linkedin', account_name: 'colleague@example.com', is_active: false, status: 'disconnected', country: 'SE',
+      created_at: '2026-10-01T10:00:00Z', updated_at: '2026-11-20T09:00:00Z', sales_nav: { connected: true }, recruiter: { connected: false }, proxy: { mode: 'managed' } },
+  ];
+  const mockLinks = new Map();
   return {
     mock: true,
     async checkConnectionFor(forAccountId, url) { return this.checkConnection(url); },
@@ -311,15 +331,41 @@ function createMockClient({ log = console.log } = {}) {
         reactor: { name: 'Watched Contact', profile_url: profileUrl }, post: { url: 'https://www.linkedin.com/feed/update/urn:li:ugcPost:2', content: 'We just closed a new investment round!', author: { name: 'Ida Strand' } } }];
     },
     async listAccounts() {
-      return {
-        total: 2,
-        items: [
-          { account_id: 'mock-account', platform: 'linkedin', account_name: 'niklas@example.com', is_active: true, status: 'connected', country: 'SE',
-            created_at: '2026-11-26T08:27:15Z', updated_at: '2026-11-26T08:28:01Z', sales_nav: { connected: false }, recruiter: { connected: false }, proxy: { mode: 'managed' } },
-          { account_id: 'mock-account-2', platform: 'linkedin', account_name: 'colleague@example.com', is_active: false, status: 'disconnected', country: 'SE',
-            created_at: '2026-10-01T10:00:00Z', updated_at: '2026-11-20T09:00:00Z', sales_nav: { connected: true }, recruiter: { connected: false }, proxy: { mode: 'managed' } },
-        ],
-      };
+      return { total: mockAccounts.length, items: mockAccounts.map((a) => ({ ...a })) };
+    },
+    async createConnectLink(params) {
+      const id = `mocklink${mockLinks.size + 1}${Date.now().toString(36)}`;
+      const origin = (() => { try { return new URL(params.success_url).origin; } catch { return 'http://localhost'; } })();
+      mockLinks.set(id, { ...params, status: 'pending', account_id: null });
+      log(`[MOCK] Connection link for ${params.name || '?'}`);
+      return { link_id: id, url: `${origin}/api/linkup-mock/connect/${id}`, expires_at: new Date(Date.now() + 3600e3).toISOString() };
+    },
+    async getConnectLink(id) {
+      const l = mockLinks.get(id);
+      if (!l) throw new LinkupError('Connection link not found', { status: 404 });
+      return { link_id: id, status: l.status, platform: 'linkedin', account_id: l.account_id };
+    },
+    async getAccount(id) {
+      const a = mockAccounts.find((x) => x.account_id === id);
+      if (!a) throw new LinkupError('Account not found', { status: 404 });
+      return { ...a };
+    },
+    /** Test mode only: what the hosted page does when the user signs in. Returns where to send the user. */
+    mockCompleteConnectLink(id, accountName) {
+      const l = mockLinks.get(id);
+      if (!l || l.status !== 'pending') return l ? l.failure_url || null : null;
+      let accId = l.account_id;
+      if (l.account_id) {
+        const a = mockAccounts.find((x) => x.account_id === l.account_id);
+        if (a) Object.assign(a, { status: 'connected', is_active: true, updated_at: new Date().toISOString() });
+      } else {
+        accId = `mock-li-${mockAccounts.length + 1}`;
+        mockAccounts.push({ account_id: accId, platform: 'linkedin', account_name: l.account_name || accountName || `${l.name || 'user'}@example.com`,
+          is_active: true, status: 'connected', country: 'SE', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+          sales_nav: { connected: false }, recruiter: { connected: false }, proxy: { mode: 'managed' } });
+      }
+      Object.assign(l, { status: 'used', account_id: accId });
+      return l.success_url || null;
     },
     async getConversation(url) {
       if (!/connected/i.test(url) && !accepted.has(url)) return { messages: [], nextCursor: null, total: 0 };

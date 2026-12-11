@@ -48,7 +48,7 @@ function fmtDateTime(s) {
 }
 
 // ---------------- Login ----------------
-const VIEWS = ['#login-view', '#invite-view', '#v3-view'];
+const VIEWS = ['#login-view', '#invite-view', '#connect-view', '#v3-view'];
 function showOnly(sel) { VIEWS.forEach((v) => ($(v).hidden = v !== sel)); }
 function showLogin() { showOnly('#login-view'); }
 
@@ -66,26 +66,104 @@ async function loadLinkedinAccounts() {
     const { accounts, total, activeAccountId } = await api('/v2/linkedin/accounts');
     const connected = accounts.filter((a) => a.status === 'connected').length;
     $('#li-count').textContent = `${total} ${total === 1 ? 'account' : 'accounts'} linked to LinkupAPI · ${connected} connected`;
+    const mine = new Set((state.me.linkedin?.accounts || []).map((a) => a.id));
+    $('#li-mine').innerHTML = mine.size ? '' : 'You haven\'t connected your own LinkedIn yet. <button class="small primary" data-li-connect>Connect my LinkedIn</button>';
     body.innerHTML = accounts.map((a) => {
       const [lbl, cls] = LI_STATUS[a.status] || [a.status, 'neutral'];
       const used = a.id === activeAccountId;
       const seats = [a.salesNav && 'Sales Navigator', a.recruiter && 'Recruiter'].filter(Boolean);
+      const canReconnect = a.platform === 'linkedin' && a.status !== 'connected';
       return `<tr>
-        <td><div class="name">${avatar(a.name, '')}<div>${esc(a.name || '(unnamed)')}${used ? ' <span class="chip info">Main account</span>' : ''}<div class="muted small">${esc(a.id)}</div></div></div></td>
-        <td>${esc(PLATFORM[a.platform] || a.platform)}</td>
+        <td><div class="name">${avatar(a.name, '')}<div>${esc(a.name || '(unnamed)')}${used ? ' <span class="chip info">Main account</span>' : ''}<div class="muted small">${esc(PLATFORM[a.platform] || a.platform)} · ${esc(a.id)}</div></div></div></td>
+        <td>${a.owner ? `${esc(a.owner)}${mine.has(a.id) ? ' <span class="muted small">(you)</span>' : ''} <button class="link small" data-li-release="${esc(a.id)}" title="Unlink the person (the account stays connected)">×</button>` : '<span class="muted">–</span>'}</td>
         <td><span class="chip ${cls}">${lbl}</span>${a.status === 'checkpoint_required' && a.checkpointType ? `<div class="muted small">via ${esc(a.checkpointType)}</div>` : ''}</td>
         <td>${esc(a.country)}</td>
         <td>${seats.length ? seats.map((s) => `<span class="chip neutral">${s}</span>`).join(' ') : '<span class="muted">–</span>'}</td>
         <td class="muted">${a.createdAt ? fmtDateTime(a.createdAt) : '–'}</td>
-        <td class="muted">${a.updatedAt ? fmtDateTime(a.updatedAt) : '–'}</td>
+        <td>${canReconnect ? `<div class="actions"><button class="small primary" data-li-reconnect="${esc(a.id)}">Reconnect</button></div>` : ''}</td>
       </tr>`;
-    }).join('') || '<tr><td colspan="7" class="empty-row">No accounts are linked to LinkupAPI.</td></tr>';
+    }).join('') || '<tr><td colspan="7" class="empty-row">No LinkedIn accounts yet – connect one above.</td></tr>';
+    $$('[data-li-connect]').forEach((b) => b.addEventListener('click', () => startLinkedinConnect()));
+    $$('[data-li-reconnect]').forEach((b) => b.addEventListener('click', () => startLinkedinConnect(b.dataset.liReconnect)));
+    $$('[data-li-release]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Unlink this person from the LinkedIn account? The account stays connected; they\'ll be asked to connect or pick an account next time they log in.')) return;
+      try { await api('/linkedin/owners/' + encodeURIComponent(b.dataset.liRelease), { method: 'DELETE' }); state.me = await api('/me'); } catch (err) { toast(err.message, true); }
+      loadLinkedinAccounts();
+    }));
   } catch (err) {
     $('#li-count').textContent = 'Accounts connected to LinkupAPI.';
     body.innerHTML = `<tr><td colspan="7" class="empty-row error">Couldn't fetch the accounts: ${esc(err.message)}</td></tr>`;
   }
 }
 $('#li-refresh').addEventListener('click', loadLinkedinAccounts);
+$('#li-connect').addEventListener('click', () => startLinkedinConnect());
+
+// ---------------- Connect your own LinkedIn (LinkupAPI's hosted page) ----------------
+async function startLinkedinConnect(reconnectAccountId) {
+  try {
+    const { url } = await api('/linkedin/connect', { body: reconnectAccountId ? { reconnectAccountId } : {} });
+    location.href = url; // LinkupAPI's page – it sends the user back to /?linkedin=done
+  } catch (err) { toast(err.message, true); $('#connect-error').textContent = err.message; }
+}
+
+/** The first step for everyone: connect LinkedIn (or pick an account playdesc already connected). */
+async function showConnect() {
+  showOnly('#connect-view');
+  $('#connect-title').textContent = 'Connect your LinkedIn';
+  $('#connect-body').hidden = false;
+  $('#connect-error').textContent = '';
+  try {
+    const { unclaimed } = await api('/linkedin/me');
+    $('#connect-claim').hidden = !unclaimed.length;
+    $('#connect-claim-list').innerHTML = unclaimed.map((a) => `<button data-claim="${esc(a.id)}">${avatar(a.name, '', 'sm')} ${esc(a.name)}</button>`).join('');
+    $$('[data-claim]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm(`Is ${b.textContent.trim()} your LinkedIn account? Messages you send will go from it.`)) return;
+      try {
+        await api('/linkedin/claim', { body: { accountId: b.dataset.claim } });
+        state.me = await api('/me');
+        toast('LinkedIn connected');
+        showV3();
+      } catch (err) { $('#connect-error').textContent = err.message; }
+    }));
+  } catch { $('#connect-claim').hidden = true; }
+}
+$('#connect-go').addEventListener('click', () => startLinkedinConnect());
+$('#connect-later').addEventListener('click', () => {
+  try { sessionStorage.setItem('pd_li_later', '1'); } catch { /* ignoreras */ }
+  showV3();
+});
+$('#connect-logout').addEventListener('click', async () => { await api('/logout', { body: {} }).catch(() => {}); showLogin(); });
+
+/** Back from LinkupAPI's page: check that the account came through (LinkupAPI may need a few seconds). */
+async function finishLinkedinConnect(failed) {
+  history.replaceState(null, '', '/');
+  showOnly('#connect-view');
+  $('#connect-body').hidden = true;
+  $('#connect-error').textContent = '';
+  if (failed) {
+    $('#connect-title').textContent = 'The link expired';
+    $('#connect-error').textContent = 'That connection link expired or was already used. Try again.';
+    $('#connect-body').hidden = false;
+    return;
+  }
+  $('#connect-title').textContent = 'Checking your LinkedIn…';
+  $('#connect-error').innerHTML = '<div class="connect-wait"><span class="spinner"></span><span class="muted">Almost there.</span></div>';
+  for (let i = 0; i < 8; i++) {
+    try {
+      const r = await api('/linkedin/connect/complete', { body: {} });
+      if (r.status === 'connected') {
+        state.me = await api('/me');
+        toast(`LinkedIn connected${r.account?.name ? ': ' + r.account.name : ''}`);
+        showV3();
+        return;
+      }
+    } catch (err) { $('#connect-error').textContent = err.message; break; }
+    await new Promise((res) => setTimeout(res, 2500));
+  }
+  $('#connect-title').textContent = 'Connect your LinkedIn';
+  $('#connect-body').hidden = false;
+  if (!$('#connect-error').textContent.trim() || $('.connect-wait')) $('#connect-error').textContent = "We couldn't confirm the connection yet. If you finished signing in, wait a moment and reload – otherwise try again.";
+}
 
 // ---------------- New Contacts (timeline of new connections and activity) ----------------
 const nc = { syncing: false };
@@ -409,6 +487,9 @@ const V3_TASKS = {
 };
 const v3 = { task: null, data: null, open: {}, building: false, writing: false };
 function showV3() {
+  let later = false;
+  try { later = sessionStorage.getItem('pd_li_later') === '1'; } catch { /* ignoreras */ }
+  if (state.me.linkedin?.needsConnect && !later) return showConnect();
   const admin = state.me.role === 'admin';
   $('.v3-name').textContent = state.me.name;
   $('.v3-first').textContent = state.me.name.split(' ')[0];
@@ -551,7 +632,10 @@ function renderV3() {
 const V3_SIGNAL_ICON = { activity: '💬', viewer: '👀', company: '⚡', new_contact: '🤝' };
 function v3Card(it, accounts) {
   const connectedIds = new Set(it.accounts.map((a) => a.id));
-  const chosen = v3.open[it.id] || (it.draft && it.draft.sender_account_id) || it.accounts[0]?.id || accounts[0]?.id;
+  const mine = (state.me.linkedin?.accounts || []).map((a) => a.id);
+  const chosen = v3.open[it.id] || (it.draft && it.draft.sender_account_id)
+    || it.accounts.find((a) => mine.includes(a.id))?.id || mine.find((id) => accounts.some((a) => a.id === id))
+    || it.accounts[0]?.id || accounts[0]?.id;
   const isConnected = connectedIds.has(chosen);
   const senderSelect = accounts.length > 1 ? `<select data-v3-sender="${it.id}" title="Send from">${accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === chosen ? 'selected' : ''}>From ${esc(a.name)}${connectedIds.has(a.id) ? ' (connected)' : ''}</option>`).join('')}</select>` : '';
   const [fn, ...rest] = (it.name || '?').split(' ');
@@ -1007,8 +1091,10 @@ async function showInvite(token) {
 
 // ---------------- Start ----------------
 (async () => {
-  const invite = new URLSearchParams(location.search).get('invite');
+  const q = new URLSearchParams(location.search);
+  const invite = q.get('invite');
   if (invite) return showInvite(invite);
   try { state.me = await api('/me'); } catch { return showLogin(); }
+  if (q.get('linkedin')) return finishLinkedinConnect(q.get('linkedin') === 'failed');
   showV3();
 })();

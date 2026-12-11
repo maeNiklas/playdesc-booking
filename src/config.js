@@ -14,6 +14,7 @@ const { createAiService } = require('./ai');
 const { createProspectsService } = require('./prospects');
 const { createViewersService } = require('./viewers');
 const { createTodayService } = require('./today');
+const { createLinkedinConnectService } = require('./linkedinConnect');
 
 /** Parses APP_USERS, e.g. "Niklas:secret;Lisa:other". */
 function parseUsers(value) {
@@ -92,6 +93,14 @@ function makeContextFactory(config) {
     return rootPromise;
   }
 
+  /** A client on the customer's LinkupAPI key that needs no account (accounts list, connection links). Null without a key. */
+  function keyClient(t, tenants) {
+    if (config.mock) return (mockClient = mockClient || createMockClient());
+    const apiKey = tenants.apiKeyOf(t) || config.apiKey;
+    if (!apiKey) return null;
+    return createLinkupClient({ apiKey, accountId: config.accountId || 'none' });
+  }
+
   function baseLinkup(t, tenants) {
     if (config.mock) return (mockClient = mockClient || createMockClient());
     const apiKey = tenants.apiKeyOf(t) || config.apiKey;
@@ -124,9 +133,13 @@ function makeContextFactory(config) {
     const ai = createAiService({ db, secret: config.sessionSecret, mock: config.mock, sharedConfig });
     const prospects = createProspectsService({ db, linkup, ai, listAccounts: () => connections.linkedinAccounts() });
     const viewers = createViewersService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
+    const linkedin = createLinkedinConnectService({
+      db, client: keyClient(t, tenants), tenants, tenant: async () => (await tenants.get(t.id, { fresh: true })) || t,
+      defaultAccountId: t.id === 1 ? config.accountId || null : null,
+    });
     const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts(),
       activityMinScore: () => prospects.activityMinScore() });
-    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today };
+    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin };
   }
 
   async function getCtx(tenantId = 1) {
@@ -145,13 +158,8 @@ function makeContextFactory(config) {
   /** Every LinkedIn account on the LinkupAPI key a customer uses (for the admin, unfiltered). */
   getCtx.accountsOnKey = async (t) => {
     const { tenants } = await root();
-    let base;
-    if (config.mock) base = (mockClient = mockClient || createMockClient());
-    else {
-      const apiKey = tenants.apiKeyOf(t) || config.apiKey;
-      if (!apiKey) throw httpError(503, 'No LinkupAPI key – add LINKUP_API_KEY in Vercel or a key for this customer.');
-      base = createLinkupClient({ apiKey, accountId: config.accountId || 'none' });
-    }
+    const base = keyClient(t, tenants);
+    if (!base) throw httpError(503, 'No LinkupAPI key – add LINKUP_API_KEY in Vercel or a key for this customer.');
     const { items } = await base.listAccounts();
     return (items || []).map((a) => ({
       id: a.account_id, name: a.account_name || a.account_id, platform: a.platform || 'linkedin',

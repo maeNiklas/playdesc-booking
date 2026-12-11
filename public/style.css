@@ -493,6 +493,20 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 
 @media (max-width: 860px) { .v3-name { display: none; } .v3-main { padding: 16px; } }
 
+/* ---------- Connect LinkedIn (first step) ---------- */
+.connect-card { max-width: 460px; }
+.connect-steps { display: flex; gap: 6px; list-style: none; padding: 0; margin: 4px 0 14px; font-size: 11.5px; color: var(--muted); flex-wrap: wrap; }
+.connect-steps li { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); }
+.connect-steps li.done { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
+.connect-steps li.current { color: #fff; background: var(--ink); border-color: var(--ink); }
+.connect-points { padding-left: 18px; margin: 12px 0 16px; color: #374151; }
+.connect-points li { margin: 4px 0; }
+.connect-or { margin: 16px 0 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.connect-claim-list { display: flex; flex-direction: column; gap: 6px; }
+.connect-claim-list button { text-align: left; }
+.connect-foot { display: flex; justify-content: space-between; margin-top: 14px; }
+.connect-wait { display: flex; gap: 10px; align-items: center; margin: 14px 0; }
+
 /* ---------- Admin (customers) ---------- */
 .ad-main { max-width: 1100px; width: 100%; }
 .ad-main h2 { font-size: 15px; margin: 0 0 6px; }
