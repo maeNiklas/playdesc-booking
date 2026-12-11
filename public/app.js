@@ -23,6 +23,10 @@ async function api(path, opts = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/login') { showLogin(); throw new Error('Please log in again.'); }
+  if (res.status === 402 && data.paymentRequired) {
+    if (state.me) { state.me.access = { ...(state.me.access || {}), locked: true }; showBilling(); }
+    throw new Error(data.error);
+  }
   if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
   return data;
 }
@@ -48,7 +52,7 @@ function fmtDateTime(s) {
 }
 
 // ---------------- Login ----------------
-const VIEWS = ['#login-view', '#invite-view', '#connect-view', '#v3-view'];
+const VIEWS = ['#login-view', '#invite-view', '#connect-view', '#billing-view', '#v3-view'];
 function showOnly(sel) { VIEWS.forEach((v) => ($(v).hidden = v !== sel)); }
 function showLogin() { showOnly('#login-view'); }
 
@@ -68,7 +72,13 @@ async function loadLinkedinAccounts() {
     $('#li-count').textContent = `${total} ${total === 1 ? 'account' : 'accounts'} linked to LinkupAPI · ${connected} connected`;
     const b = state.me?.billing;
     const liCount = accounts.filter((a) => a.platform === 'linkedin').length;
-    if (b) { b.accounts = liCount; $('#li-billing').innerHTML = billingText(b, liCount); }
+    if (b) {
+      b.accounts = liCount;
+      const a = state.me.access || {};
+      $('#li-billing').innerHTML = billingText(b, liCount) + (a.stripe ? (a.subscribed ? ' <button class="small" id="li-portal">Manage payment</button>' : ' <button class="small primary" id="li-pay" data-label="Pay with card">Pay with card</button>') : '');
+      const lp = $('#li-portal'); if (lp) lp.addEventListener('click', () => openPortal(lp));
+      const pp = $('#li-pay'); if (pp) pp.addEventListener('click', () => startCheckout(pp));
+    }
     $('#li-billing').hidden = !b;
     const mine = new Set((state.me.linkedin?.accounts || []).map((a) => a.id));
     $('#li-mine').innerHTML = mine.size ? '' : 'You haven\'t connected your own LinkedIn yet. <button class="small primary" data-li-connect>Connect my LinkedIn</button>';
@@ -660,6 +670,7 @@ const V3_TASKS = {
 };
 const v3 = { task: null, data: null, open: {}, building: false, writing: false, researchOpen: {}, researchPolling: new Set() };
 function showV3() {
+  if (state.me.access?.locked) return showBilling();
   let later = false;
   try { later = sessionStorage.getItem('pd_li_later') === '1'; } catch { /* ignoreras */ }
   if (state.me.linkedin?.needsConnect && !later) return showConnect();
@@ -685,6 +696,7 @@ function showV3() {
   }
   state.shownCustomer = cust.id;
   showOnly('#v3-view');
+  renderTrialBanner();
   let page = null; let task = null;
   try { page = sessionStorage.getItem('pd_v3page'); task = sessionStorage.getItem('pd_v3task'); } catch { /* ignoreras */ }
   refreshNavCounts();
@@ -1751,6 +1763,76 @@ async function showInvite(token) {
   };
 }
 
+// ---------------- Paying by card (Stripe) ----------------
+const fmtDay = (d) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '');
+function priceSummary() {
+  const b = state.me.billing;
+  const p = b || null;
+  if (!p) return '';
+  return `<div class="billing-price"><div><strong>${kr(p.monthly)}</strong> per month</div><div class="muted small">${kr(p.base)}/month including up to ${p.included} LinkedIn accounts${p.extraAccounts ? ` + ${p.extraAccounts} extra × ${kr(p.extra)}` : `, then ${kr(p.extra)}/month per extra account`}. You have ${p.accounts} ${p.accounts === 1 ? 'account' : 'accounts'}.</div></div>`;
+}
+async function startCheckout(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Opening Stripe…'; }
+  try {
+    const { url } = await api('/billing/checkout', { body: {} });
+    location.href = url; // Stripe Checkout – it sends the user back to /?billing=done
+  } catch (err) {
+    toast(err.message, true);
+    if ($('#billing-error')) $('#billing-error').textContent = err.message;
+    if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label || 'Pay with card'; }
+  }
+}
+async function openPortal(btn) {
+  if (btn) btn.disabled = true;
+  try { const { url } = await api('/billing/portal', { body: {} }); location.href = url; } catch (err) { toast(err.message, true); if (btn) btn.disabled = false; }
+}
+/** The page a locked account sees: admins pay, others are asked to tell an admin. */
+function showBilling() {
+  const a = state.me.access || {};
+  const admin = state.me.role === 'admin';
+  $('#billing-title').textContent = a.subscriptionStatus === 'canceled' ? 'Your subscription has ended'
+    : a.subscriptionStatus === 'unpaid' || a.subscriptionStatus === 'incomplete_expired' ? 'The payment did not go through' : 'Time to start your subscription';
+  const lead = a.paidFrom ? `Your free period is over – the account is paid from ${esc(fmtDay(a.paidFrom))}.` : 'This account is paid by card.';
+  $('#billing-body').innerHTML = !a.stripeReady
+    ? `<p class="muted">${lead} Card payment isn't available right now – contact playdesc and we'll sort it out.</p>`
+    : admin
+      ? `<p class="muted">${lead} Start the subscription to keep using playdesc – your lists, contacts and settings are all kept.</p>
+        ${priceSummary()}
+        <button id="billing-pay" class="primary block" data-label="Pay with card">Pay with card</button>
+        <p class="small muted">Payment is handled securely by Stripe. You can change card, get receipts and cancel any time.</p>
+        ${a.subscriptionStatus && a.subscriptionStatus !== 'incomplete' ? '<p class="small"><button class="link small" id="billing-portal">Manage payment details</button></p>' : ''}`
+      : `<p class="muted">${lead} An admin of your company needs to start the subscription before you can continue. Ask them to log in to playdesc – they will be asked to pay by card.</p>`;
+  $('#billing-error').textContent = '';
+  const pay = $('#billing-pay');
+  if (pay) pay.addEventListener('click', () => startCheckout(pay));
+  const portal = $('#billing-portal');
+  if (portal) portal.addEventListener('click', () => openPortal(portal));
+  showOnly('#billing-view');
+}
+$('#billing-logout').addEventListener('click', () => $('#logout').click());
+/** Before the paid date: a reminder to add a card (charged from that date). */
+function renderTrialBanner() {
+  const a = state.me.access || {};
+  const el = $('#trial-banner');
+  if (a.state !== 'trial' || a.subscribed || !a.stripeReady) { el.hidden = true; return; }
+  const days = Math.max(0, Math.ceil((new Date(`${a.paidFrom}T00:00:00`) - new Date()) / 86400e3));
+  el.innerHTML = `<span>Free until <strong>${esc(fmtDay(a.paidFrom))}</strong>${days <= 14 ? ` – ${days} ${days === 1 ? 'day' : 'days'} left` : ''}. After that playdesc needs a subscription to keep working.</span>`
+    + (state.me.role === 'admin' ? ' <button class="small primary" id="trial-pay" data-label="Add card now">Add card now</button> <span class="small">Nothing is charged before then.</span>' : ' <span class="small">An admin of your company adds the card.</span>');
+  el.hidden = false;
+  const b = $('#trial-pay');
+  if (b) b.addEventListener('click', () => startCheckout(b));
+}
+/** Back from Stripe Checkout. */
+async function finishCheckout(sessionId) {
+  history.replaceState(null, '', '/');
+  try {
+    await api('/billing/confirm', { body: { sessionId } });
+    state.me = await api('/me');
+    toast(state.me.access?.state === 'trial' ? 'Card saved – nothing is charged before your free period ends. Thank you!' : 'Thank you! Your subscription is active.');
+  } catch (err) { toast(err.message, true); }
+  showV3();
+}
+
 // ---------------- Start ----------------
 (async () => {
   const q = new URLSearchParams(location.search);
@@ -1758,5 +1840,7 @@ async function showInvite(token) {
   if (invite) return showInvite(invite);
   try { state.me = await api('/me'); } catch { return showLogin(); }
   if (q.get('linkedin')) return finishLinkedinConnect(q.get('linkedin') === 'failed');
+  if (q.get('billing') === 'done' && q.get('session_id')) return finishCheckout(q.get('session_id'));
+  if (q.get('billing') === 'cancel') { history.replaceState(null, '', '/'); toast('Payment cancelled – nothing was charged.'); }
   showV3();
 })();

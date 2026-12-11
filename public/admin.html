@@ -62,6 +62,7 @@
             </div>
             <button id="ad-new" class="primary">+ New customer</button>
           </div>
+          <div class="notice" id="ad-stripe"></div>
           <div class="table-wrap">
             <table class="grid" id="ad-table">
               <thead><tr><th>Customer</th><th>Plan</th><th>Price / month</th><th>Status</th><th>Users</th><th>Pending invites</th><th>LinkedIn</th><th>Last login</th><th></th></tr></thead>
@@ -176,6 +177,10 @@
         <legend>Account type</legend>
         <label class="ad-plan-opt"><input type="radio" name="plan" value="free"><span><strong>Free</strong><span class="muted small">Trial or free account</span></span></label>
         <label class="ad-plan-opt"><input type="radio" name="plan" value="paid" checked><span><strong>Paid</strong><span class="muted small">Paying customer</span></span></label>
+        <label class="ad-plan-more" id="ad-paidfrom-row">Becomes a paid account on <input type="date" name="paidFrom">
+          <span class="muted small">Optional. From this date the customer must pay by card (Stripe) to get in. Leave empty to keep the account free.</span></label>
+        <label class="ad-plan-more" id="ad-method-row">Payment
+          <select name="billingMethod"><option value="invoice">Invoice (handled outside playdesc)</option><option value="stripe">Card via Stripe – no access without an active subscription</option></select></label>
       </fieldset>
       <label>Notes (only visible to you) <textarea name="notes" rows="2" maxlength="2000"></textarea></label>
       <label class="ad-check" id="ad-cust-send-row"><input type="checkbox" name="sendInvite" checked> <span>Email an invitation to the contact person – they become the customer's admin and can invite colleagues</span></label>

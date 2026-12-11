@@ -2,6 +2,8 @@ const express = require('express');
 const { createMailer, inviteEmail } = require('./email');
 const crypto = require('node:crypto');
 const { PRICING, billingFor } = require('./pricing');
+const { accessFor } = require('./billing');
+const { verifyStripeSignature } = require('./stripe');
 const path = require('node:path');
 const { httpError, INVITE_NOTE_MAX } = require('./outreach');
 const { csvToContacts, normalizeLinkedinUrl } = require('./csv');
@@ -25,6 +27,16 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   // ---------- Webhook from LinkupAPI (before JSON parsing: the signature needs the raw body) ----------
+  // ---------- Stripe (card payments): subscription created, renewed, failed, cancelled ----------
+  app.post('/api/webhooks/stripe', express.raw({ type: '*/*', limit: '1mb' }), wrap(async (req, res) => {
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
+    const { billing } = await getCtx.root();
+    if (!verifyStripeSignature(await billing.webhookSecret(), req.headers['stripe-signature'], raw)) return res.status(400).json({ error: 'Invalid signature' });
+    let ev;
+    try { ev = JSON.parse(raw.toString('utf8')); } catch { return res.status(400).json({ error: 'Invalid JSON' }); }
+    res.json(await billing.handleEvent(ev));
+  }));
+
   app.post('/api/webhooks/linkup', express.raw({ type: '*/*', limit: '2mb' }), wrap(async (req, res) => {
     const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
     let payload;
@@ -62,8 +74,11 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     if (!cronSecret || req.headers.authorization !== `Bearer ${cronSecret}`) return res.status(401).json({ error: 'Unauthorized' });
     const started = Date.now();
     const { tenants } = await getCtx.root();
-    const list = (await tenants.all({ fresh: true })).filter((t) => t.status === 'active');
+    // Paused customers and customers locked for missing payment get no background work.
+    const list = (await tenants.all({ fresh: true })).filter((t) => t.status === 'active' && !accessFor(t).locked);
     const out = {};
+    let billingSync;
+    try { const { billing } = await getCtx.root(); billingSync = await billing.syncAllQuantities(); } catch (err) { billingSync = { error: err.message }; }
     for (let i = 0; i < list.length; i++) {
       const left = 52000 - (Date.now() - started);
       if (left < 4000) { out[list[i].name] = { skipped: 'out of time' }; continue; }
@@ -72,7 +87,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       catch (err) { out[list[i].name] = { error: err.message }; }
     }
     console.log(`Scheduled run for ${list.length} customer(s) in ${Date.now() - started} ms`);
-    res.json(list.length === 1 ? out[list[0].name] : { customers: out });
+    res.json(list.length === 1 ? { ...out[list[0].name], billing: billingSync } : { customers: out, billing: billingSync });
   }));
 
   // ---------- Sending schedule: sends queued messages while the customer's sending window is open (every 10 minutes) ----------
@@ -80,7 +95,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     if (!cronSecret || req.headers.authorization !== `Bearer ${cronSecret}`) return res.status(401).json({ error: 'Unauthorized' });
     const started = Date.now();
     const { tenants } = await getCtx.root();
-    const list = (await tenants.all({ fresh: true })).filter((t) => t.status === 'active');
+    const list = (await tenants.all({ fresh: true })).filter((t) => t.status === 'active' && !accessFor(t).locked);
     const out = {};
     for (const t of list) {
       const left = 50000 - (Date.now() - started);
@@ -331,6 +346,11 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     req.tenant = r.tenant;
     req.session = r.session;
     req.user = r.account.name;
+    // A customer that has to pay by card and has no active subscription only reaches the payment pages.
+    req.access = accessFor(r.tenant);
+    if (req.access.locked && !r.account.platformAdmin && !/^\/(me|billing\/)/.test(req.path)) {
+      return res.status(402).json({ error: 'Payment is required to keep using playdesc.', paymentRequired: true });
+    }
     next();
   }));
 
@@ -358,6 +378,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       linkedin: { accounts: myLinkedin, needsConnect: !myLinkedin.length && !viewingCustomer },
       home: req.account.platformAdmin ? { id: 1, name: ((await (await getCtx.root()).tenants.get(1)) || {}).name || '' } : null,
       billing: billingFor(req.tenant),
+      access: { ...req.access, locked: req.access.locked && !req.account.platformAdmin, stripeReady: (await (await getCtx.root()).billing.status()).configured },
       mock: !!linkup.mock, inviteNoteMax: INVITE_NOTE_MAX, webhook: webhook ? { url: webhook.value, since: webhook.updated_at } : null,
     });
   }));
@@ -764,6 +785,22 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ messages: await prospects.scheduledList() });
   }));
 
+  // ---------- Paying by card (Stripe) ----------
+  app.post('/api/billing/checkout', requireAdmin, wrap(async (req, res) => {
+    const { billing } = await getCtx.root();
+    let email = null;
+    if (req.account.id) { try { email = (await (await getCtx(req.tenantId)).db.get('SELECT email FROM users WHERE id = $1', [req.account.id]))?.email || null; } catch { email = null; } }
+    res.json(await billing.checkout(req.tenantId, { origin: originOf(req), email }));
+  }));
+  app.post('/api/billing/confirm', wrap(async (req, res) => {
+    const { billing } = await getCtx.root();
+    res.json({ access: await billing.confirm(req.tenantId, (req.body || {}).sessionId) });
+  }));
+  app.post('/api/billing/portal', requireAdmin, wrap(async (req, res) => {
+    const { billing } = await getCtx.root();
+    res.json(await billing.portal(req.tenantId, { origin: originOf(req) }));
+  }));
+
   // ---------- Cool down (contacted, waiting for something new) and the inbox (replies) ----------
   app.get('/api/v3/cooldown', wrap(async (req, res) => {
     const { inbox } = await getCtx(req.tenantId);
@@ -876,7 +913,8 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     id: t.id, name: t.name, status: t.status, createdAt: t.created_at, createdBy: t.created_by,
     accountIds: t.account_ids, mainAccountId: t.main_account_id, ownLinkupKey: !!t.linkup_api_key, own: t.id === 1,
     plan: t.plan || 'paid', contactName: t.contact_name || '', contactEmail: t.contact_email || '', notes: t.notes || '',
-    billing: billingFor(t),
+    billing: billingFor(t), paidFrom: t.paid_from || '', billingMethod: t.billing_method || 'invoice', access: accessFor(t),
+    stripeCustomer: !!t.stripe_customer_id,
   });
   const originOf = (req) => appUrl || `${isHttps(req) ? 'https' : 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
 
@@ -906,6 +944,15 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       list.push({ ...publicTenant(t), users: byT(counts, t.id) + (t.id === 1 ? users.length : 0), pendingInvites: byT(invites, t.id), lastLogin });
     }
     res.json({ tenants: list, me: req.user, current: req.tenantId, pricing: PRICING });
+  }));
+
+  app.get('/api/admin/stripe', requirePlatformAdmin, wrap(async (req, res) => {
+    const { billing } = await getCtx.root();
+    res.json(await billing.status());
+  }));
+  app.post('/api/admin/stripe/webhook', requirePlatformAdmin, wrap(async (req, res) => {
+    const { billing } = await getCtx.root();
+    res.json(await billing.setupWebhook(`${originOf(req)}/api/webhooks/stripe`));
   }));
 
   app.post('/api/admin/tenants', requirePlatformAdmin, wrap(async (req, res) => {
@@ -978,6 +1025,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       try { accountsOnKey = new Set((await getCtx.accountsOnKey(await tenants.get(id, { fresh: true }))).map((a) => a.id)); } catch { accountsOnKey = undefined; }
     }
     const t = await tenants.update(id, b, { accountsOnKey });
+    if (b.accountIds !== undefined) { try { await (await getCtx.root()).billing.syncQuantity(t.id); } catch (err) { console.error('Stripe quantity:', err.message); } }
     res.json({ tenant: publicTenant(t) });
   }));
 

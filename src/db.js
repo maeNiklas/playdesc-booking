@@ -515,6 +515,19 @@ const PLATFORM_SCHEMA = `
   ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS contact_name TEXT NOT NULL DEFAULT '';
   ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS contact_email TEXT NOT NULL DEFAULT '';
   ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';
+  -- Billing: a free account can become paid on a date (YYYY-MM-DD). Paid accounts pay by invoice or by card via Stripe
+  ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS paid_from TEXT;
+  ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS billing_method TEXT NOT NULL DEFAULT 'invoice';
+  ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT;
+  ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT;
+  ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS subscription_status TEXT;
+  ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS subscription_period_end TIMESTAMPTZ;
+  ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS subscription_extra_qty INTEGER;
+  CREATE TABLE IF NOT EXISTS platform.kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
   ALTER TABLE platform.invites ADD COLUMN IF NOT EXISTS email_sent_at TIMESTAMPTZ;
   ALTER TABLE platform.invites ADD COLUMN IF NOT EXISTS email_error TEXT
 `;

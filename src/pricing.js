@@ -9,8 +9,11 @@ function monthlyPrice(accounts, p = PRICING) {
 }
 
 /** What a paying customer pays – null for playdesc's own company and free accounts. */
-function billingFor(t, p = PRICING) {
-  if (!t || t.id === 1 || (t.plan || 'paid') === 'free') return null;
+function billingFor(t, p = PRICING, now = new Date()) {
+  if (!t || t.id === 1) return null;
+  // A free account with a date becomes paid that day (Swedish date).
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm' }).format(now);
+  if ((t.plan || 'paid') === 'free' && !(t.paid_from && t.paid_from <= today)) return null;
   const accounts = Array.isArray(t.account_ids) ? t.account_ids.length : 0;
   return { ...p, accounts, extraAccounts: Math.max(0, accounts - p.included), monthly: monthlyPrice(accounts, p) };
 }

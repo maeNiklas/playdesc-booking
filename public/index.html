@@ -67,6 +67,17 @@
     </div>
   </section>
 
+  <!-- Payment required (an account that pays by card and has no active subscription) -->
+  <section id="billing-view" class="login" hidden>
+    <div class="login-card connect-card">
+      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"></div>
+      <h1 id="billing-title">Time to start your subscription</h1>
+      <div id="billing-body"></div>
+      <p class="error" id="billing-error"></p>
+      <div class="connect-foot"><span></span><button class="link small" id="billing-logout">Log out</button></div>
+    </div>
+  </section>
+
   <!-- The app -->
   <div id="v3-view" class="shell v3" hidden>
     <aside class="sidebar">
@@ -102,6 +113,7 @@
     </aside>
     <div class="main">
       <div class="cust-banner" id="cust-banner" hidden><span>You're viewing <strong id="cust-banner-name"></strong>'s app as playdesc's admin.</span> <button id="cust-back">Back to <span id="cust-home-name">my company</span></button> <a href="/admin" id="cust-admin">Admin</a></div>
+      <div class="trial-banner" id="trial-banner" hidden></div>
       <header class="crumb"><span class="sq c-ink" id="v3-crumb-sq">H</span><span id="v3-crumb-label">Home</span></header>
     <main class="v3-main">
       <section id="v3-home">

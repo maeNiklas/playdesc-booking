@@ -33,6 +33,7 @@ function toast(msg, isError = false) {
 const toDate = (s) => new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : String(s).replace(' ', 'T') + 'Z');
 const fmt = (s) => (s ? toDate(s).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '');
 const fmtDay = (s) => (s ? toDate(s).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '');
+const fmtYmd = (d) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '');
 
 function show(sel) { ['#ad-login', '#ad-denied', '#ad-view'].forEach((v) => ($(v).hidden = v !== sel)); }
 
@@ -106,6 +107,7 @@ async function showList() {
   body.innerHTML = '<tr><td colspan="9" class="empty-row">Loading…</td></tr>';
   try {
     const { tenants, pricing } = await api('/admin/tenants');
+    loadStripeStatus();
     setOwnName(tenants.find((t) => t.own)?.name);
     const paying = tenants.filter((t) => t.billing && t.status === 'active');
     const mrr = paying.reduce((n, t) => n + t.billing.monthly, 0);
@@ -133,6 +135,20 @@ async function showList() {
     body.innerHTML = `<tr><td colspan="9" class="empty-row">${esc(err.message)}</td></tr>`;
   }
 }
+/** Is Stripe ready: key in Vercel, webhook registered? */
+async function loadStripeStatus() {
+  const box = $('#ad-stripe');
+  try {
+    const s = await api('/admin/stripe');
+    box.innerHTML = !s.configured
+      ? '<span class="chip warn">Stripe not connected</span> Card payments need <code>STRIPE_SECRET_KEY</code> in Vercel (Settings → Environment Variables). Until then, customers that must pay by card see "contact playdesc".'
+      : `<span class="chip ${s.mock ? 'warn' : 'ok'}">${s.mock ? 'Stripe test mode (fake)' : 'Stripe connected'}</span> `
+        + (s.webhook ? 'Webhook active – renewals, failed payments and cancellations update access automatically.'
+          : 'Payments work, but register the webhook so renewals, failed payments and cancellations update access automatically. <button class="small primary" id="ad-stripe-hook">Register webhook</button>');
+    const b = $('#ad-stripe-hook');
+    if (b) b.addEventListener('click', async () => { b.disabled = true; try { await api('/admin/stripe/webhook', { body: {} }); toast('Stripe webhook registered'); loadStripeStatus(); } catch (err) { toast(err.message, true); b.disabled = false; } });
+  } catch (err) { box.textContent = `Stripe: ${err.message}`; }
+}
 $('[data-ad-nav="list"]').addEventListener('click', showList);
 $('#ad-back').addEventListener('click', showList);
 
@@ -143,7 +159,13 @@ function priceCell(t) {
   const b = t.billing;
   return `<strong>${kr(b.monthly)}</strong><div class="muted small">${b.extraAccounts ? `${kr(b.base)} + ${b.extraAccounts} × ${kr(b.extra)}` : `up to ${b.included} accounts`}</div>`;
 }
-const planChip = (t) => (t.own ? '<span class="muted">–</span>' : t.plan === 'free' ? '<span class="chip neutral">Free</span>' : '<span class="chip ok">Paid</span>');
+const ACCESS_CHIP = {
+  trial: (t) => `<span class="chip warn" title="Free until then – after that the customer must pay by card">Free until ${esc(fmtYmd(t.paidFrom))}</span>${t.access.subscribed ? ' <span class="chip ok">Card added</span>' : ''}`,
+  subscribed: (t) => `<span class="chip ok">Paid · card</span>${t.access.pastDue ? ' <span class="chip bad">Payment failed</span>' : ''}`,
+  payment_required: () => '<span class="chip bad" title="The customer\'s users only see the payment page">Locked – not paid</span>',
+};
+const planChip = (t) => (t.access && ACCESS_CHIP[t.access.state] ? ACCESS_CHIP[t.access.state](t) : planChipBase(t));
+const planChipBase = (t) => (t.own ? '<span class="muted">–</span>' : t.plan === 'free' ? '<span class="chip neutral">Free</span>' : '<span class="chip ok">Paid</span>');
 
 // ---------- New customer / edit details (one form) ----------
 let custEditing = null; // the customer being edited, or null for a new one
@@ -168,10 +190,21 @@ function openCustomerForm(t = null) {
     f.contactEmail.value = t.contactEmail || '';
     f.notes.value = t.notes || '';
     $(`[name=plan][value=${t.plan === 'free' ? 'free' : 'paid'}]`, f).checked = true;
+    f.paidFrom.value = t.paidFrom || '';
+    f.billingMethod.value = t.billingMethod || 'invoice';
   }
+  syncPlanFields();
   $('#ad-cust-dialog').showModal();
   f.name.focus();
 }
+/** Free accounts can get a date when they become paid; paid accounts pick invoice or card. */
+function syncPlanFields() {
+  const f = $('#ad-cust-form');
+  const free = $('[name=plan]:checked', f)?.value === 'free';
+  $('#ad-paidfrom-row').hidden = !free;
+  $('#ad-method-row').hidden = free;
+}
+$$('#ad-cust-form [name=plan]').forEach((r) => r.addEventListener('change', syncPlanFields));
 $('#ad-new').addEventListener('click', () => openCustomerForm(null));
 $('#ad-cust-cancel').addEventListener('click', () => $('#ad-cust-dialog').close());
 $('#ad-cust-form').addEventListener('submit', async (e) => {
@@ -181,12 +214,14 @@ $('#ad-cust-form').addEventListener('submit', async (e) => {
     name: f.name.value.trim(), contactName: f.contactName.value.trim(), contactEmail: f.contactEmail.value.trim(),
     plan: $('[name=plan]:checked', f)?.value || 'paid', notes: f.notes.value.trim(),
   };
+  if (body.plan === 'free') body.paidFrom = f.paidFrom.value || '';
+  else { body.billingMethod = f.billingMethod.value; body.paidFrom = ''; }
   const btn = $('#ad-cust-submit');
   btn.disabled = true;
   $('#ad-cust-error').textContent = '';
   try {
     if (custEditing) {
-      if (custEditing.own) { delete body.contactName; delete body.contactEmail; delete body.plan; }
+      if (custEditing.own) { delete body.contactName; delete body.contactEmail; delete body.plan; delete body.paidFrom; delete body.billingMethod; }
       await api(`/admin/tenants/${custEditing.id}`, { method: 'PUT', body });
       $('#ad-cust-dialog').close();
       toast('Saved');
@@ -240,7 +275,7 @@ async function openCustomer(id) {
   $('#ad-d-name').innerHTML = `${esc(t.name)} <span class="chip ${(STATUS[t.status] || [])[1] || 'neutral'}">${(STATUS[t.status] || [t.status])[0]}</span>`;
   $('#ad-d-meta').textContent = t.own
     ? `This is ${t.name}, your own company – your own copy of the app.`
-    : [`${t.plan === 'free' ? 'Free' : 'Paid'} account${t.billing ? ` – ${kr(t.billing.monthly)}/month (${t.billing.accounts} LinkedIn ${t.billing.accounts === 1 ? 'account' : 'accounts'})` : ''}`, [t.contactName, t.contactEmail].filter(Boolean).join(', '),
+    : [`${t.access?.state === 'trial' ? `Free until ${fmtYmd(t.paidFrom)}, then paid by card` : t.access?.state === 'payment_required' ? 'Locked until the customer pays by card' : t.access?.state === 'subscribed' ? 'Paid by card (Stripe)' : t.plan === 'free' ? 'Free' : 'Paid (invoice)'} account${t.billing ? ` – ${kr(t.billing.monthly)}/month (${t.billing.accounts} LinkedIn ${t.billing.accounts === 1 ? 'account' : 'accounts'})` : ''}`, [t.contactName, t.contactEmail].filter(Boolean).join(', '),
       `added ${fmtDay(t.createdAt)}${t.createdBy ? ' by ' + t.createdBy : ''}`].filter(Boolean).join(' · ') + (t.notes ? ` · ${t.notes}` : '');
   $('#ad-d-status').textContent = t.status === 'paused' ? 'Activate' : 'Pause';
   $('#ad-d-status').hidden = t.own;

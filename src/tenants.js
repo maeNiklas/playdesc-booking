@@ -25,6 +25,15 @@ function customerFields(b = {}) {
     out.contact_email = e;
   }
   if (b.notes !== undefined) out.notes = String(b.notes || '').trim().slice(0, 2000);
+  if (b.paidFrom !== undefined) {
+    const d = String(b.paidFrom || '').trim();
+    if (d && (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(new Date(`${d}T12:00:00Z`).getTime()))) throw httpError(400, 'Pick a valid date for when the account becomes paid.');
+    out.paid_from = d || null;
+  }
+  if (b.billingMethod !== undefined) {
+    if (!['invoice', 'stripe'].includes(b.billingMethod)) throw httpError(400, 'Pick invoice or card (Stripe).');
+    out.billing_method = b.billingMethod;
+  }
   return out;
 }
 const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');

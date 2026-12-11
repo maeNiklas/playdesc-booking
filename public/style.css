@@ -673,3 +673,11 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .v3-sent-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 22px 0 10px; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
 .v3-sent-head a { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .v3-card.is-sent .v3-why, .v3-card.is-sent .v3-signals, .v3-card.is-sent .v3-research, .v3-card.is-sent .pr-score, .v3-card.is-sent .v3-rank { display: none; }
+.trial-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--warn-bg); color: var(--warn); padding: 8px 18px; font-size: 13px; border-bottom: 1px solid var(--border); }
+.trial-banner button { padding: 3px 10px; font-size: 12.5px; }
+.billing-price { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; margin: 14px 0; background: var(--sidebar); }
+.billing-price strong { font-size: 20px; }
+#billing-view .block { margin-top: 4px; }
+.ad-plan-more { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-weight: 500; }
+.ad-plan-more[hidden] { display: none; }
+.ad-plan-more input[type=date], .ad-plan-more select { max-width: 100%; }

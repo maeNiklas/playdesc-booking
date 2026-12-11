@@ -16,6 +16,8 @@ const { createProspectsService } = require('./prospects');
 const { createScheduleService } = require('./schedule');
 const { createLimitsService } = require('./limits');
 const { createInboxService } = require('./inbox');
+const { createStripeClient, createMockStripe } = require('./stripe');
+const { createBillingService } = require('./billing');
 const { createViewersService } = require('./viewers');
 const { createTodayService } = require('./today');
 const { createLinkedinConnectService } = require('./linkedinConnect');
@@ -66,6 +68,7 @@ function readConfig(env = process.env) {
     // Invitation emails (Resend). APP_URL is the address used in the links (default: the request's host).
     mailer: createMailer({ apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM, mock }),
     appUrl: (env.APP_URL || '').replace(/\/+$/, ''),
+    stripeKey: env.STRIPE_SECRET_KEY || '',
   };
 }
 
@@ -93,7 +96,10 @@ function makeContextFactory(config) {
       rootPromise = (async () => {
         const db = await openDb({ url: config.databaseUrl, pgliteDir: config.pgliteDir });
         const tenants = createTenantsService({ db, secret: config.sessionSecret });
-        return { db, tenants };
+        // Card payments: Stripe with STRIPE_SECRET_KEY; in test mode without a key, a fake Stripe where checkout pays at once.
+        const stripe = config.stripeKey ? createStripeClient({ secretKey: config.stripeKey }) : config.mock ? createMockStripe() : null;
+        const billing = createBillingService({ db, tenants, stripe, secret: config.sessionSecret });
+        return { db, tenants, billing };
       })();
       rootPromise.catch(() => { rootPromise = undefined; }); // retry on the next call if the connection failed
     }

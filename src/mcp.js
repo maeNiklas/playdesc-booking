@@ -1,6 +1,7 @@
 // MCP connector per customer (Model Context Protocol, Streamable HTTP, stateless JSON responses).
 // Each customer gets its own secret connector URL: /mcp/<token>. The token decides the customer, and every
 // tool only reads that customer's own schema and LinkedIn accounts – a token can never reach another customer.
+const { accessFor } = require('./billing');
 const crypto = require('node:crypto');
 const { normalizeLinkedinUrl } = require('./csv');
 
@@ -247,7 +248,7 @@ function createMcpHandler({ getCtx, tokens, metadataUrl = null, log = console.lo
       if (connector) {
         const { tenants } = await getCtx.root();
         const tenant = await tenants.get(connector.tenant_id);
-        if (tenant && tenant.status === 'active') auth = { connector, tenant };
+        if (tenant && tenant.status === 'active' && !accessFor(tenant).locked) auth = { connector, tenant };
       }
     } catch (err) { log(`MCP auth failed: ${err.message}`); }
     if (!auth) {
