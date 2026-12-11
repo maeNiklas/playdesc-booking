@@ -7,8 +7,24 @@ const { httpError } = require('./outreach');
 
 const Anthropic = AnthropicModule.default || AnthropicModule;
 const CLAUDE_MODEL = 'claude-opus-5-5';
-const DEFAULT_OPENAI_MODEL = 'gpt-5';
+// 'auto' = the newest flagship GPT model the key can use (looked up at OpenAI, so retired models never break the app).
+const DEFAULT_OPENAI_MODEL = 'auto';
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
+const OPENAI_MODELS_URL = 'https://api.openai.com/v1/models';
+const MODEL_CACHE_MS = 12 * 3600e3;
+
+/** True when OpenAI says the model is retired, deprecated or unknown. */
+const isModelGone = (msg) => /deprecat|retired|does not exist|model_not_found|no longer (available|supported)|not supported|unknown model|invalid model/i.test(String(msg || ''));
+
+/** The newest flagship chat model among OpenAI model ids: gpt-<n>[.<m>] beats mini/nano and dated or special variants. */
+function pickNewestGpt(ids) {
+  const ver = (id) => { const m = /^gpt-(\d+)(?:\.(\d+))?(.*)$/.exec(id); return m ? { major: +m[1], minor: +(m[2] || 0), rest: m[3] } : null; };
+  const skip = /mini|nano|audio|realtime|transcribe|tts|image|search|codex|oss|instruct|vision|embedding|preview|chat-latest/i;
+  const cands = ids.map((id) => ({ id, v: ver(id) })).filter((x) => x.v && x.v.major >= 4 && !skip.test(x.v.rest));
+  // Plain names first (gpt-5.2 over gpt-5.2-2026-01-01), then highest version.
+  cands.sort((a, b) => (b.v.major - a.v.major) || (b.v.minor - a.v.minor) || (a.v.rest ? 1 : 0) - (b.v.rest ? 1 : 0) || a.id.localeCompare(b.id));
+  return cands[0]?.id || null;
+}
 const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses';
 
 /** Text and cited web sources from an OpenAI Responses API result. */
@@ -165,6 +181,44 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
     return { data: JSON.parse(text), provider: 'claude', model: response.model || CLAUDE_MODEL };
   }
 
+  // ---------- Which OpenAI model to use ----------
+  const modelCache = new Map(); // key hash -> { model, at }
+  const keyId = (k) => crypto.createHash('sha256').update(String(k)).digest('hex').slice(0, 16);
+  async function newestModel(apiKey, { fresh = false } = {}) {
+    const hit = modelCache.get(keyId(apiKey));
+    if (hit && !fresh && Date.now() - hit.at < MODEL_CACHE_MS) return hit.model;
+    const res = await fetchImpl(OPENAI_MODELS_URL, { headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15000) });
+    let body;
+    try { body = await res.json(); } catch { throw new Error(`OpenAI responded ${res.status} without JSON`); }
+    if (!res.ok) throw new Error(`OpenAI: ${body?.error?.message || `HTTP ${res.status}`}`);
+    const model = pickNewestGpt((body.data || []).map((m) => m.id));
+    if (!model) throw new Error('OpenAI: no GPT model is available for this API key.');
+    modelCache.set(keyId(apiKey), { model, at: Date.now() });
+    return model;
+  }
+  /** The configured model, unless it is 'auto' or OpenAI has said it is gone – then the newest GPT model. */
+  async function modelFor(c) {
+    const set = c.openaiModel && c.openaiModel !== 'auto' ? c.openaiModel : null;
+    if (set && set !== (await getSetting('ai_openai_gone'))) return set;
+    return newestModel(c.openaiKey);
+  }
+  /** Runs fn(model); if OpenAI says the model is retired, remembers that and tries once with the newest model. */
+  async function withModel(c, fn) {
+    const model = await modelFor(c);
+    try { return await fn(model); } catch (err) {
+      if (!isModelGone(err.message)) throw err;
+      await markGone(model);
+      const next = await newestModel(c.openaiKey, { fresh: true });
+      if (next === model) throw err;
+      log(`AI: OpenAI model ${model} is retired – using ${next}`);
+      return fn(next);
+    }
+  }
+  async function markGone(model) {
+    await setSetting('ai_openai_gone', model).catch(() => {});
+    for (const [k, v] of modelCache) if (v.model === model) modelCache.delete(k);
+  }
+
   async function callOpenAI(apiKey, model, { system, prompt, schema, name }) {
     const res = await fetchImpl(OPENAI_URL, {
       method: 'POST',
@@ -200,7 +254,7 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
       }
     }
     if (c.openaiKey) {
-      try { return await callOpenAI(c.openaiKey, c.openaiModel, { system, prompt, schema, name }); } catch (err) { errors.push(`ChatGPT: ${err.message}`); }
+      try { return await withModel(c, (m) => callOpenAI(c.openaiKey, m, { system, prompt, schema, name })); } catch (err) { errors.push(`ChatGPT: ${err.message}`); }
     }
     throw httpError(502, `AI generation failed. ${errors.join(' ')}`);
   }
@@ -241,19 +295,24 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
       }
       throw httpError(400, 'Research uses ChatGPT with web search. Add a ChatGPT (OpenAI) API key under Settings.');
     }
-    const body = await openaiRequest(c.openaiKey, OPENAI_RESPONSES_URL, {
-      method: 'POST',
-      body: JSON.stringify({
-        model: c.openaiModel,
-        instructions,
-        input,
-        tools: [{ type: 'web_search' }],
-        text: { format: { type: 'json_schema', name: name || 'research', schema, strict: true } },
-        background: true,
-        store: true,
-      }),
-    });
-    return researchResult(body, c.openaiModel);
+    const start = async (model) => {
+      const body = await openaiRequest(c.openaiKey, OPENAI_RESPONSES_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          model,
+          instructions,
+          input,
+          tools: [{ type: 'web_search' }],
+          text: { format: { type: 'json_schema', name: name || 'research', schema, strict: true } },
+          background: true,
+          store: true,
+        }),
+      });
+      const r = researchResult(body, model);
+      if (r.status === 'failed' && isModelGone(r.error)) throw new Error(r.error); // retried with the newest model
+      return r;
+    };
+    return withModel(c, start);
   }
 
   /** Checks a background research at OpenAI. */
@@ -261,7 +320,14 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
     const c = await config();
     if (!c.openaiKey) throw httpError(400, 'The ChatGPT (OpenAI) API key was removed.');
     const body = await openaiRequest(c.openaiKey, `${OPENAI_RESPONSES_URL}/${encodeURIComponent(responseId)}`);
-    return researchResult(body, c.openaiModel);
+    const r = researchResult(body, body.model || c.openaiModel);
+    if (r.status === 'failed' && isModelGone(r.error)) {
+      // The model was retired: remember it so the next research uses the newest model.
+      const used = c.openaiModel && c.openaiModel !== 'auto' ? c.openaiModel : body.model;
+      if (used) await markGone(used);
+      r.error = 'ChatGPT: the AI model was retired by OpenAI. Click "Research again" – the newest model is used now.';
+    }
+    return r;
   }
 
   /** Test one provider with a tiny request. */
@@ -276,7 +342,7 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
         return { ok: true, model: r.model };
       }
       if (!c.openaiKey) throw new Error('No ChatGPT API key saved.');
-      const r = await callOpenAI(c.openaiKey, c.openaiModel, args);
+      const r = await withModel(c, (m) => callOpenAI(c.openaiKey, m, args));
       return { ok: true, model: r.model };
     } catch (err) {
       const msg = provider === 'claude' ? claudeError(err).replace(/^Claude: /, '') : err.message;
@@ -287,4 +353,4 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
   return { generateJSON, publicConfig, saveConfig, test, config, ownConfig, researchStart, researchPoll };
 }
 
-module.exports = { createAiService, createSecretBox, CLAUDE_MODEL, parseOpenAIResponse };
+module.exports = { createAiService, createSecretBox, CLAUDE_MODEL, parseOpenAIResponse, pickNewestGpt, isModelGone };
