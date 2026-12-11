@@ -33,7 +33,7 @@ function createSecretBox(secret) {
 
 const mask = (k) => (k ? `${k.slice(0, 7)}…${k.slice(-4)}` : null);
 
-function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock = false, log = console.log }) {
+function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock = false, log = console.log, sharedConfig = null }) {
   const box = createSecretBox(secret);
   // Keys that aren't scoped to a workspace need the anthropic-workspace-id header.
   const makeAnthropic = anthropicFactory || ((apiKey, workspaceId) => new Anthropic({
@@ -64,7 +64,16 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
     return db.run(`INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [key, value]);
   }
 
+  /** This account's own keys; without any, playdesc's shared keys are used (sharedConfig). */
   async function config() {
+    const own = await ownConfig();
+    if (own.anthropicKey || own.openaiKey || !sharedConfig) return own;
+    const shared = await sharedConfig().catch(() => null);
+    if (!shared || (!shared.anthropicKey && !shared.openaiKey)) return own;
+    return { ...own, anthropicKey: shared.anthropicKey, anthropicWorkspace: shared.anthropicWorkspace, openaiKey: shared.openaiKey, openaiModel: shared.openaiModel, shared: true };
+  }
+
+  async function ownConfig() {
     const anthropicKey = box.open(await getSetting('ai_anthropic_key'));
     const openaiKey = box.open(await getSetting('ai_openai_key'));
     return {
@@ -77,14 +86,16 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
 
   /** Settings for the UI – keys are only ever shown masked. */
   async function publicConfig() {
-    const c = await config();
+    const c = await ownConfig();
+    const effective = await config();
     const sealedA = await getSetting('ai_anthropic_key');
     const sealedO = await getSetting('ai_openai_key');
     return {
       claude: { configured: !!c.anthropicKey, masked: mask(c.anthropicKey), unreadable: !!sealedA && !c.anthropicKey, model: CLAUDE_MODEL, workspaceId: c.anthropicWorkspace },
       openai: { configured: !!c.openaiKey, masked: mask(c.openaiKey), unreadable: !!sealedO && !c.openaiKey, model: c.openaiModel },
       language: c.language,
-      mock: mock && !c.anthropicKey && !c.openaiKey,
+      shared: !!effective.shared,
+      mock: mock && !effective.anthropicKey && !effective.openaiKey,
     };
   }
 
@@ -193,7 +204,7 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
     }
   }
 
-  return { generateJSON, publicConfig, saveConfig, test, config };
+  return { generateJSON, publicConfig, saveConfig, test, config, ownConfig };
 }
 
 module.exports = { createAiService, createSecretBox, CLAUDE_MODEL };

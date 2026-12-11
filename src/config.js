@@ -1,7 +1,9 @@
 // Reads settings from environment variables and creates the database + LinkupAPI client (once per process).
 const crypto = require('node:crypto');
 const path = require('node:path');
-const { openDb } = require('./db');
+const { openDb, ensureTenantSchema } = require('./db');
+const { createTenantsService, scopeLinkup } = require('./tenants');
+const { httpError } = require('./outreach');
 const { createLinkupClient, createMockClient } = require('./linkup');
 const { createOutreachService } = require('./outreach');
 const { createConnectionsService } = require('./connections');
@@ -47,8 +49,11 @@ function readConfig(env = process.env) {
   const databaseUrl = findDatabaseUrl(env);
   if (env.VERCEL && !databaseUrl) throw new Error('DATABASE_URL (Supabase) must be set.');
   const missingLinkup = mock ? [] : ['LINKUP_API_KEY', 'LINKUP_ACCOUNT_ID'].filter((k) => !env[k]);
+  // Only these fixed accounts (APP_USERS) may open the platform admin. Default: the first one.
+  const platformAdmins = (env.PLATFORM_ADMINS ? env.PLATFORM_ADMINS.split(/[;,]/) : users.slice(0, 1).map((u) => u.name))
+    .map((s) => s.trim().toLowerCase()).filter(Boolean);
   return {
-    users, appPassword, sessionSecret, mock, databaseUrl,
+    users, appPassword, sessionSecret, mock, databaseUrl, platformAdmins,
     cronSecret: env.CRON_SECRET || '',
     pgliteDir: env.PGLITE_DIR ?? path.join(__dirname, '..', 'data', 'pglite'),
     apiKey: env.LINKUP_API_KEY, accountId: env.LINKUP_ACCOUNT_ID, missingLinkup,
@@ -57,45 +62,102 @@ function readConfig(env = process.env) {
 }
 
 /** LinkupAPI keys missing: the app otherwise works, but anything involving LinkedIn gives a clear error. */
-function createUnconfiguredClient(missing) {
+function createUnconfiguredClient(missing, message) {
   const fail = async () => {
-    const e = new Error(`LinkupAPI is not connected yet – add ${missing.join(' and ')} in Vercel (or set LINKUP_MOCK=1 for test mode).`);
+    const e = new Error(message || `LinkupAPI is not connected yet – add ${missing.join(' and ')} in Vercel (or set LINKUP_MOCK=1 for test mode).`);
     e.status = 503;
     throw e;
   };
-  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, getFeed: fail, checkConnectionFor: fail, sendMessageFor: fail, inviteFor: fail, searchPeopleFor: fail, searchCompanies: fail, getCompany: fail, getProfilePosts: fail, getProfileComments: fail, getProfileReactions: fail, searchPeople: fail, createWebhook: fail };
+  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, getFeed: fail, checkConnectionFor: fail, sendMessageFor: fail, inviteFor: fail, searchPeopleFor: fail, searchCompanies: fail, getCompany: fail, getProfilePosts: fail, getProfileComments: fail, getProfileReactions: fail, searchPeople: fail, createWebhook: fail, getViewers: fail, getProfile: fail };
 }
 
+/**
+ * getCtx(tenantId = 1) returns the services for one customer: its own database schema, its own
+ * LinkedIn accounts and its own AI settings. Everything is created once per process and customer.
+ */
 function makeContextFactory(config) {
-  let promise;
-  return function getCtx() {
-    if (!promise) {
-      promise = (async () => {
+  let rootPromise;
+  const tenantCtx = new Map(); // tenantId -> { sig, promise }
+  let mockClient;
+
+  function root() {
+    if (!rootPromise) {
+      rootPromise = (async () => {
         const db = await openDb({ url: config.databaseUrl, pgliteDir: config.pgliteDir });
-        const linkup = config.mock ? createMockClient()
-          : config.missingLinkup.length ? createUnconfiguredClient(config.missingLinkup)
-          : createLinkupClient({ apiKey: config.apiKey, accountId: config.accountId });
-        const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays });
-        const outgoing = createOutgoingService({ db, allowHttp: !process.env.VERCEL });
-        const activities = createActivitiesService({ db, linkup });
-        const connections = createConnectionsService({
-          db, linkup,
-          onNewContacts: async (ids) => {
-            await activities.onNewContacts(ids).catch((err) => console.error('Auto-watch:', err));
-            await outgoing.dispatch(ids);
-          },
-        });
-        const companies = createCompaniesService({ db, linkup, listAccounts: () => connections.linkedinAccounts() });
-        const ai = createAiService({ db, secret: config.sessionSecret, mock: config.mock });
-        const prospects = createProspectsService({ db, linkup, ai, listAccounts: () => connections.linkedinAccounts() });
-        const viewers = createViewersService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
-        const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
-        return { db, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today };
+        const tenants = createTenantsService({ db, secret: config.sessionSecret });
+        return { db, tenants };
       })();
-      promise.catch(() => { promise = undefined; }); // retry on the next call if the connection failed
+      rootPromise.catch(() => { rootPromise = undefined; }); // retry on the next call if the connection failed
     }
+    return rootPromise;
+  }
+
+  function baseLinkup(t, tenants) {
+    if (config.mock) return (mockClient = mockClient || createMockClient());
+    const apiKey = tenants.apiKeyOf(t) || config.apiKey;
+    const accountId = t.main_account_id || (t.id === 1 ? config.accountId : null);
+    if (t.id === 1 && config.missingLinkup.length && !t.linkup_api_key) return createUnconfiguredClient(config.missingLinkup);
+    if (!apiKey) return createUnconfiguredClient(['LINKUP_API_KEY'], 'LinkupAPI is not connected for this account yet – contact playdesc.');
+    if (!accountId) return createUnconfiguredClient(['account'], 'No LinkedIn account is connected to this account yet – contact playdesc.');
+    return createLinkupClient({ apiKey, accountId });
+  }
+
+  async function build(t, rootCtx) {
+    const { db: rootDb, tenants } = rootCtx;
+    if (t.schema_name !== 'public') await ensureTenantSchema(rootDb, t.schema_name);
+    const db = rootDb.scoped(t.schema_name);
+    const allowed = async () => tenants.allowedAccounts((await tenants.get(t.id)) || t);
+    const linkup = scopeLinkup(baseLinkup(t, tenants), allowed, t.main_account_id);
+    const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays });
+    const outgoing = createOutgoingService({ db, allowHttp: !process.env.VERCEL });
+    const activities = createActivitiesService({ db, linkup });
+    const connections = createConnectionsService({
+      db, linkup,
+      onNewContacts: async (ids) => {
+        await activities.onNewContacts(ids).catch((err) => console.error('Auto-watch:', err));
+        await outgoing.dispatch(ids);
+      },
+    });
+    const companies = createCompaniesService({ db, linkup, listAccounts: () => connections.linkedinAccounts() });
+    // Customers without their own AI keys use playdesc's (customer 1) – the keys are never shown to them.
+    const sharedConfig = t.id === 1 ? null : async () => (await getCtx(1)).ai.ownConfig();
+    const ai = createAiService({ db, secret: config.sessionSecret, mock: config.mock, sharedConfig });
+    const prospects = createProspectsService({ db, linkup, ai, listAccounts: () => connections.linkedinAccounts() });
+    const viewers = createViewersService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
+    const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
+    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today };
+  }
+
+  async function getCtx(tenantId = 1) {
+    const rootCtx = await root();
+    const t = await rootCtx.tenants.get(tenantId);
+    if (!t) throw httpError(401, 'This account no longer exists.');
+    const sig = `${t.schema_name}|${t.main_account_id || ''}|${t.linkup_api_key || ''}`;
+    const hit = tenantCtx.get(t.id);
+    if (hit && hit.sig === sig) return hit.promise.then((c) => ({ ...c, tenant: t }));
+    const promise = build(t, rootCtx);
+    tenantCtx.set(t.id, { sig, promise });
+    promise.catch(() => tenantCtx.delete(t.id));
     return promise;
+  }
+  getCtx.root = root;
+  /** Every LinkedIn account on the LinkupAPI key a customer uses (for the admin, unfiltered). */
+  getCtx.accountsOnKey = async (t) => {
+    const { tenants } = await root();
+    let base;
+    if (config.mock) base = (mockClient = mockClient || createMockClient());
+    else {
+      const apiKey = tenants.apiKeyOf(t) || config.apiKey;
+      if (!apiKey) throw httpError(503, 'No LinkupAPI key – add LINKUP_API_KEY in Vercel or a key for this customer.');
+      base = createLinkupClient({ apiKey, accountId: config.accountId || 'none' });
+    }
+    const { items } = await base.listAccounts();
+    return (items || []).map((a) => ({
+      id: a.account_id, name: a.account_name || a.account_id, platform: a.platform || 'linkedin',
+      status: a.status || (a.is_active ? 'connected' : 'disconnected'),
+    }));
   };
+  return getCtx;
 }
 
 module.exports = { parseUsers, readConfig, makeContextFactory, findDatabaseUrl };

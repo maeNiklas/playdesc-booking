@@ -362,14 +362,69 @@ const SCHEMA = `
   );
 `;
 
-/** Common interface: all(sql, params), get(sql, params), run(sql, params) -> number of affected rows. */
-function wrap(queryFn, closeFn) {
-  return {
-    async all(sql, params = []) { return (await queryFn(sql, params)).rows; },
-    async get(sql, params = []) { return (await queryFn(sql, params)).rows[0]; },
-    async run(sql, params = []) { const r = await queryFn(sql, params); return r.rowCount ?? r.affectedRows ?? 0; },
-    close: closeFn,
+/** Platform tables (customers, logins, invites) – shared by all customers, always schema-qualified. */
+const PLATFORM_SCHEMA = `
+  CREATE SCHEMA IF NOT EXISTS platform;
+  CREATE TABLE IF NOT EXISTS platform.tenants (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    schema_name TEXT NOT NULL UNIQUE,
+    -- active | paused
+    status TEXT NOT NULL DEFAULT 'active',
+    -- LinkupAPI: own API key (encrypted, NULL = playdesc's key), the LinkedIn accounts the customer may use
+    -- (NULL = every account on the key that no other customer has) and the default sender
+    linkup_api_key TEXT,
+    account_ids JSONB,
+    main_account_id TEXT,
+    schema_version TEXT,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS platform.logins (
+    name_lower TEXT PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES platform.tenants(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS logins_tenant ON platform.logins (tenant_id, user_id);
+  CREATE TABLE IF NOT EXISTS platform.invites (
+    id SERIAL PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES platform.tenants(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'admin',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ,
+    used_by TEXT,
+    revoked_at TIMESTAMPTZ
+  )
+`;
+
+const SCHEMA_VERSION = require('node:crypto').createHash('sha256').update(SCHEMA).digest('hex').slice(0, 16);
+const SCHEMA_NAME_RE = /^(public|t_[0-9]+)$/;
+
+/**
+ * Common interface: all(sql, params), get(sql, params), run(sql, params) -> number of affected rows.
+ * scoped(schema) returns the same interface where every query runs with search_path = that schema only,
+ * so a customer's queries can only ever reach the customer's own tables.
+ */
+function wrap(queryFn, closeFn, scopedQueryFn, scopedExecFn) {
+  const api = (q) => ({
+    async all(sql, params = []) { return (await q(sql, params)).rows; },
+    async get(sql, params = []) { return (await q(sql, params)).rows[0]; },
+    async run(sql, params = []) { const r = await q(sql, params); return r.rowCount ?? r.affectedRows ?? 0; },
+  });
+  const root = { ...api(queryFn), close: closeFn };
+  const cache = new Map();
+  root.scoped = (schema) => {
+    if (!SCHEMA_NAME_RE.test(schema)) throw new Error(`Invalid schema name: ${schema}`);
+    if (schema === 'public') return root;
+    if (!cache.has(schema)) cache.set(schema, { ...api((sql, params) => scopedQueryFn(schema, sql, params)), schema, exec: (sql) => scopedExecFn(schema, sql) });
+    return cache.get(schema);
   };
+  return root;
 }
 
 async function connectPostgres(url) {
@@ -383,13 +438,31 @@ async function connectPostgres(url) {
     max: Number(process.env.DB_POOL_MAX) || 3,
     idleTimeoutMillis: 10000,
   });
-  return wrap((sql, params) => pool.query(sql, params), () => pool.end());
+  // SET LOCAL inside a transaction also works through Supabase's transaction pooler.
+  const inSchema = async (schema, fn) => {
+    const c = await pool.connect();
+    try {
+      await c.query(`BEGIN; SET LOCAL search_path TO "${schema}"`);
+      const r = await fn(c);
+      await c.query('COMMIT');
+      return r;
+    } catch (err) {
+      await c.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally { c.release(); }
+  };
+  return wrap((sql, params) => pool.query(sql, params), () => pool.end(),
+    (schema, sql, params) => inSchema(schema, (c) => c.query(sql, params)),
+    (schema, sql) => inSchema(schema, (c) => c.query(sql)));
 }
 
 async function connectPglite(dataDir) {
   const { PGlite } = await import('@electric-sql/pglite');
   const db = dataDir ? new PGlite(dataDir) : new PGlite();
-  return wrap((sql, params) => db.query(sql, params), () => db.close());
+  const inSchema = (schema, fn) => db.transaction(async (tx) => { await tx.exec(`SET LOCAL search_path TO "${schema}"`); return fn(tx); });
+  return wrap((sql, params) => db.query(sql, params), () => db.close(),
+    (schema, sql, params) => inSchema(schema, (tx) => tx.query(sql, params)),
+    (schema, sql) => inSchema(schema, (tx) => tx.exec(sql)));
 }
 
 /**
@@ -401,7 +474,23 @@ async function openDb({ url, pgliteDir } = {}) {
   for (const stmt of SCHEMA.split(';').map((s) => s.trim()).filter(Boolean)) await db.run(stmt);
   const { n } = await db.get('SELECT COUNT(*)::int AS n FROM templates');
   if (n === 0) await seedTemplates(db);
+  // Platform: the existing data in "public" is the first customer (playdesc's own).
+  for (const stmt of PLATFORM_SCHEMA.split(';').map((s) => s.trim()).filter(Boolean)) await db.run(stmt);
+  await db.run("INSERT INTO platform.tenants (id, name, schema_name, schema_version) VALUES (1, 'playdesc', 'public', $1) ON CONFLICT (id) DO UPDATE SET schema_version = EXCLUDED.schema_version", [SCHEMA_VERSION]);
+  await db.run("SELECT setval(pg_get_serial_sequence('platform.tenants', 'id'), GREATEST((SELECT MAX(id) FROM platform.tenants), 1))");
+  await db.run('INSERT INTO platform.logins (name_lower, tenant_id, user_id) SELECT lower(name), 1, id FROM public.users ON CONFLICT (name_lower) DO NOTHING');
   return db;
+}
+
+/** Creates (or upgrades) a customer's tables in its own schema – one round trip. */
+async function ensureTenantSchema(db, schemaName) {
+  if (!/^t_[0-9]+$/.test(schemaName)) throw new Error(`Invalid schema name: ${schemaName}`);
+  const row = await db.get('SELECT schema_version FROM platform.tenants WHERE schema_name = $1', [schemaName]);
+  if (row && row.schema_version === SCHEMA_VERSION) return false;
+  await db.run(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`);
+  await db.scoped(schemaName).exec(SCHEMA);
+  await db.run('UPDATE platform.tenants SET schema_version = $1 WHERE schema_name = $2', [SCHEMA_VERSION, schemaName]);
+  return true;
 }
 
 async function seedTemplates(db) {
@@ -428,4 +517,4 @@ async function seedTemplates(db) {
   }
 }
 
-module.exports = { openDb };
+module.exports = { openDb, ensureTenantSchema, SCHEMA_VERSION };

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>playdesc – Admin</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" href="img/playdesc-ikon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Login -->
+  <section id="ad-login" class="login" hidden>
+    <form id="ad-login-form" class="login-card">
+      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"></div>
+      <h1>Admin</h1>
+      <p class="muted">Only for playdesc's administrator.</p>
+      <label>Name <input name="name" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary block">Log in</button>
+      <p class="error" id="ad-login-error"></p>
+    </form>
+  </section>
+
+  <!-- Logged in, but not the platform admin -->
+  <section id="ad-denied" class="login" hidden>
+    <div class="login-card">
+      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"></div>
+      <h1>No access</h1>
+      <p class="muted">You're logged in as <strong id="ad-denied-name"></strong>, which doesn't have access to the admin.</p>
+      <p><a href="/">Go to the app</a> · <button class="link" id="ad-denied-logout">Log out</button></p>
+    </div>
+  </section>
+
+  <div id="ad-view" class="shell" hidden>
+    <aside class="sidebar">
+      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"><span class="chip neutral">Admin</span></div>
+      <nav class="nav">
+        <div class="nav-section">Admin</div>
+        <button data-ad-nav="list" class="active"><span class="sq c-ink">C</span>Customers</button>
+        <div class="nav-section">Apps</div>
+        <button data-ad-open="1"><span class="sq c-sky">P</span>Open playdesc's app</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="me"><span class="avatar sm" id="ad-avatar"></span><span id="ad-name"></span></div>
+        <div class="foot-links"><button class="link small" id="ad-logout">Log out</button></div>
+      </div>
+    </aside>
+    <div class="main">
+      <header class="crumb"><span class="sq c-ink">C</span><span id="ad-crumb">Customers</span></header>
+      <main class="page ad-main">
+        <!-- Customer list -->
+        <section id="ad-list">
+          <div class="page-head row-head">
+            <div>
+              <h1>Customers</h1>
+              <p class="muted" id="ad-count">Each customer has its own copy of the app: its own users, Context, contacts, LinkedIn accounts and settings.</p>
+            </div>
+            <button id="ad-new" class="primary">+ New customer</button>
+          </div>
+          <div class="table-wrap">
+            <table class="grid" id="ad-table">
+              <thead><tr><th>Customer</th><th>Status</th><th>Users</th><th>Pending invites</th><th>LinkedIn</th><th>Last login</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- One customer -->
+        <section id="ad-detail" hidden>
+          <button class="link small" id="ad-back">← All customers</button>
+          <div class="page-head row-head">
+            <div>
+              <h1 id="ad-d-name"></h1>
+              <p class="muted" id="ad-d-meta"></p>
+            </div>
+            <div class="ad-head-actions">
+              <button id="ad-d-open" class="primary">Open the customer's app</button>
+              <button id="ad-d-rename">Rename</button>
+              <button id="ad-d-status"></button>
+            </div>
+          </div>
+
+          <div class="ad-grid">
+            <div class="panel">
+              <h2>Invite a person</h2>
+              <p class="muted small">Creates a personal link. The person picks a login name and password and lands in this customer's app. The link works once and expires after 14 days.</p>
+              <form id="ad-invite-form">
+                <div class="grid2">
+                  <label>Email <input name="email" type="email" placeholder="name@company.com" autocomplete="off"></label>
+                  <label>Name (optional) <input name="name" maxlength="80" autocomplete="off"></label>
+                </div>
+                <label>Role <select name="role">
+                  <option value="admin">Admin – can manage Context, sources, settings and users</option>
+                  <option value="user">User – can work on today's tasks and send messages</option>
+                </select></label>
+                <button type="submit" class="primary">Create invitation link</button>
+              </form>
+              <div id="ad-invite-result" hidden>
+                <p class="small"><strong>Send this link to the person</strong> (email, LinkedIn, Slack …):</p>
+                <div class="secret-box"><input id="ad-invite-link" readonly><button type="button" id="ad-invite-copy">Copy</button></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <h2>AI</h2>
+              <p id="ad-d-ai" class="small"></p>
+              <p class="muted small">The customer can add its own Claude or OpenAI key under Settings in its app. Without one it uses playdesc's key (the key is never shown to the customer).</p>
+            </div>
+          </div>
+
+          <div class="panel ad-section">
+            <h2>People</h2>
+            <div class="table-wrap">
+              <table class="grid" id="ad-people">
+                <thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Added</th><th></th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel ad-section">
+            <h2>LinkedIn accounts</h2>
+            <p class="muted small">Pick which LinkedIn accounts (connected in LinkupAPI) belong to this customer. The customer only sees and sends from these. The main account is used for searches and messages.</p>
+            <form id="ad-li-form">
+              <label class="ad-check" id="ad-li-all-row" hidden><input type="checkbox" name="all"> All accounts that aren't given to another customer</label>
+              <div id="ad-li-list"></div>
+              <p class="error" id="ad-li-error"></p>
+              <button type="submit" class="primary">Save LinkedIn accounts</button>
+            </form>
+            <details class="ad-key">
+              <summary>Own LinkupAPI key <span id="ad-key-state" class="chip neutral"></span></summary>
+              <p class="muted small">Only needed if the customer's LinkedIn accounts are connected in a different LinkupAPI workspace than playdesc's. The key is stored encrypted and is never shown again.</p>
+              <form id="ad-key-form" class="secret-box">
+                <input name="key" type="password" autocomplete="off" placeholder="Paste the customer's LinkupAPI key">
+                <button type="submit">Save key</button>
+                <button type="button" id="ad-key-clear" class="danger">Remove</button>
+              </form>
+            </details>
+          </div>
+
+          <div class="panel ad-section ad-danger" id="ad-danger">
+            <h2>Delete customer</h2>
+            <p class="muted small">Deletes the customer and <strong>all</strong> of its data – users, Context, contacts, messages and settings. It can't be undone.</p>
+            <button id="ad-d-delete" class="danger">Delete customer…</button>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="admin.js"></script>
+</body>
+</html>

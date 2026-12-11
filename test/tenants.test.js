@@ -1,0 +1,159 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { createApp } = require('../src/app');
+const { makeContextFactory } = require('../src/config');
+
+async function startServer() {
+  const getCtx = makeContextFactory({ mock: true, pgliteDir: '', sessionSecret: 's', missingLinkup: [], inviteExpiryDays: 30 });
+  const app = createApp({ getCtx, users: [{ name: 'Niklas', password: 'adminpass' }, { name: 'Lisa', password: 'lisapass' }], sessionSecret: 's', serveStatic: false });
+  const server = http.createServer(app);
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://localhost:${server.address().port}`;
+  const call = async (path, { method, body, cookie } = {}) => {
+    const r = await fetch(base + path, {
+      method: method || (body ? 'POST' : 'GET'),
+      headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: r.status, cookie: (r.headers.get('set-cookie') || '').split(';')[0], body: await r.json() };
+  };
+  const login = async (name, password) => (await call('/api/login', { body: { name, password } })).cookie;
+  return { server, call, login, getCtx };
+}
+
+test('only the platform admin can manage customers', async () => {
+  const { server, call, login } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const lisa = await login('Lisa', 'lisapass');
+    assert.equal((await call('/api/admin/tenants', { cookie: niklas })).status, 200);
+    assert.equal((await call('/api/admin/tenants', { cookie: lisa })).status, 403);
+    assert.equal((await call('/api/admin/tenants', { cookie: lisa, body: { name: 'X' } })).status, 403);
+    assert.equal((await call('/api/admin/tenants')).status, 401);
+    assert.equal((await call('/api/me', { cookie: niklas })).body.platformAdmin, true);
+    assert.equal((await call('/api/me', { cookie: lisa })).body.platformAdmin, false);
+  } finally { server.close(); }
+});
+
+test('a customer is its own copy: invite, own users, own data, own LinkedIn accounts', async () => {
+  const { server, call, login } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const { tenant } = (await call('/api/admin/tenants', { cookie: niklas, body: { name: 'Acme AB' } })).body;
+    assert.equal(tenant.name, 'Acme AB');
+    assert.deepEqual(tenant.accountIds, []);
+    // Give Acme the second LinkedIn account.
+    const put = await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas, method: 'PUT', body: { accountIds: ['mock-account-2'], mainAccountId: 'mock-account-2' } });
+    assert.equal(put.status, 200);
+    const detail = (await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas })).body;
+    assert.deepEqual(detail.accounts.find((a) => a.id === 'mock-account-2').usedBy, ['Acme AB']);
+    assert.deepEqual(detail.accounts.find((a) => a.id === 'mock-account').usedBy, ['playdesc (all other accounts)']);
+
+    // Invite → accept → logged in to Acme
+    const inv = (await call(`/api/admin/tenants/${tenant.id}/invites`, { cookie: niklas, body: { email: 'anna@acme.se', role: 'admin' } })).body;
+    const token = inv.link.split('invite=')[1];
+    const info = (await call(`/api/invite/${token}`)).body;
+    assert.equal(info.customer, 'Acme AB');
+    assert.equal(info.email, 'anna@acme.se');
+    const acc = await call(`/api/invite/${token}`, { body: { name: 'anna@acme.se', password: 'annapass1' } });
+    assert.equal(acc.status, 200);
+    assert.equal((await call(`/api/invite/${token}`)).status, 410);
+    const anna = await login('anna@acme.se', 'annapass1');
+    const me = (await call('/api/me', { cookie: anna })).body;
+    assert.deepEqual(me.customer, { id: tenant.id, name: 'Acme AB' });
+    assert.equal(me.role, 'admin');
+    assert.equal(me.platformAdmin, false);
+    assert.equal((await call('/api/admin/tenants', { cookie: anna })).status, 403);
+
+    // Own data: Context written by Acme is not visible to playdesc and vice versa
+    await call('/api/v2/context', { cookie: anna, body: { name: 'Acme offer', content: 'We sell rockets.' } });
+    await call('/api/v2/context', { cookie: niklas, body: { name: 'playdesc offer', content: 'We sell outreach.' } });
+    const acmeDocs = (await call('/api/v2/context', { cookie: anna })).body;
+    const pdDocs = (await call('/api/v2/context', { cookie: niklas })).body;
+    const titles = (r) => JSON.stringify(r);
+    assert.match(titles(acmeDocs), /Acme offer/);
+    assert.doesNotMatch(titles(acmeDocs), /playdesc offer/);
+    assert.match(titles(pdDocs), /playdesc offer/);
+    assert.doesNotMatch(titles(pdDocs), /Acme offer/);
+
+    // Own users: Anna only sees Acme's users, not playdesc's fixed accounts
+    const u = (await call('/api/users', { cookie: anna })).body;
+    assert.deepEqual(u.users.map((x) => x.name), ['anna@acme.se']);
+    assert.deepEqual(u.fixed, []);
+    // Login names are unique across customers
+    assert.equal((await call('/api/users', { cookie: niklas, body: { name: 'anna@acme.se', password: 'whatever12' } })).status, 409);
+
+    // Own LinkedIn accounts
+    const acmeAcc = (await call('/api/v2/linkedin/accounts', { cookie: anna })).body;
+    assert.deepEqual(acmeAcc.accounts.map((a) => a.id), ['mock-account-2']);
+    assert.equal(acmeAcc.activeAccountId, 'mock-account-2');
+    const pdAcc = (await call('/api/v2/linkedin/accounts', { cookie: niklas })).body;
+    assert.deepEqual(pdAcc.accounts.map((a) => a.id), ['mock-account']);
+
+    // The platform admin can open the customer's app and go back
+    const open = await call(`/api/admin/tenants/${tenant.id}/open`, { cookie: niklas, body: {} });
+    const inAcme = open.cookie;
+    assert.match(JSON.stringify((await call('/api/v2/context', { cookie: inAcme })).body), /Acme offer/);
+    assert.equal((await call('/api/me', { cookie: inAcme })).body.customer.name, 'Acme AB');
+    // Lisa (fixed account, not platform admin) can't open customers
+    const lisa = await login('Lisa', 'lisapass');
+    assert.equal((await call(`/api/admin/tenants/${tenant.id}/open`, { cookie: lisa, body: {} })).status, 403);
+
+    // Paused: the customer's users are locked out
+    await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas, method: 'PUT', body: { status: 'paused' } });
+    assert.equal((await call('/api/me', { cookie: anna })).status, 403);
+    assert.equal((await call('/api/login', { body: { name: 'anna@acme.se', password: 'annapass1' } })).status, 403);
+    await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas, method: 'PUT', body: { status: 'active' } });
+    assert.equal((await call('/api/me', { cookie: anna })).status, 200);
+
+    // Deleting needs the exact name; afterwards everything is gone
+    assert.equal((await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas, method: 'DELETE', body: { confirm: 'Acme' } })).status, 400);
+    assert.equal((await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas, method: 'DELETE', body: { confirm: 'Acme AB' } })).status, 200);
+    assert.equal((await call('/api/me', { cookie: anna })).status, 401);
+    assert.equal((await call('/api/login', { body: { name: 'anna@acme.se', password: 'annapass1' } })).status, 401);
+    assert.equal((await call('/api/admin/tenants/1', { cookie: niklas, method: 'DELETE', body: { confirm: 'playdesc' } })).status, 400);
+  } finally { server.close(); }
+});
+
+test('a customer cannot use LinkedIn accounts that are not theirs', async () => {
+  const { server, call, login, getCtx } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const { tenant } = (await call('/api/admin/tenants', { cookie: niklas, body: { name: 'Beta' } })).body;
+    await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas, method: 'PUT', body: { accountIds: ['mock-account-2'] } });
+    const ctx = await getCtx(tenant.id);
+    await assert.rejects(ctx.linkup.sendMessageFor('mock-account', 'https://www.linkedin.com/in/x-connected', 'hi'), /isn't connected to this account/);
+    await ctx.linkup.sendMessageFor('mock-account-2', 'https://www.linkedin.com/in/x-connected', 'hi');
+    const own = await getCtx(1);
+    await assert.rejects(own.linkup.sendMessageFor('mock-account-2', 'https://www.linkedin.com/in/x-connected', 'hi'), /isn't connected to this account/);
+    // An invite can't be reused or used for a taken name
+    const inv = (await call(`/api/admin/tenants/${tenant.id}/invites`, { cookie: niklas, body: { name: 'Bo' } })).body;
+    const token = inv.link.split('invite=')[1];
+    assert.equal((await call(`/api/invite/${token}`, { body: { name: 'Niklas', password: 'bospass12' } })).status, 409);
+    assert.equal((await call(`/api/invite/${token}`, { body: { name: 'Bo Beta', password: 'short' } })).status, 400);
+    assert.equal((await call(`/api/invite/${token}`, { body: { name: 'Bo Beta', password: 'bospass12' } })).status, 200);
+    const revoked = (await call(`/api/admin/tenants/${tenant.id}/invites`, { cookie: niklas, body: {} })).body;
+    await call(`/api/admin/invites/${revoked.invite.id}`, { cookie: niklas, method: 'DELETE' });
+    assert.equal((await call(`/api/invite/${revoked.link.split('invite=')[1]}`)).status, 410);
+  } finally { server.close(); }
+});
+
+test('the daily run covers every active customer', async () => {
+  const getCtx = makeContextFactory({ mock: true, pgliteDir: '', sessionSecret: 's', missingLinkup: [], inviteExpiryDays: 30 });
+  const app = createApp({ getCtx, users: [{ name: 'Niklas', password: 'adminpass' }], sessionSecret: 's', cronSecret: 'c', serveStatic: false });
+  const server = http.createServer(app);
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://localhost:${server.address().port}`;
+  try {
+    const { tenants } = await getCtx.root();
+    await tenants.create({ name: 'Gamma', by: 'test' });
+    const paused = await tenants.create({ name: 'Delta', by: 'test' });
+    await tenants.update(paused.id, { status: 'paused' });
+    const r = await fetch(`${base}/api/cron/process`, { headers: { authorization: 'Bearer c' } });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.deepEqual(Object.keys(body.customers).sort(), ['Gamma', 'playdesc']);
+    for (const v of Object.values(body.customers)) assert.equal(v.error, undefined);
+  } finally { server.close(); }
+});

@@ -26,10 +26,28 @@
     </form>
   </section>
 
+  <!-- Accept an invitation -->
+  <section id="invite-view" class="login" hidden>
+    <form id="invite-form" class="login-card">
+      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"></div>
+      <h1 id="invite-title">You're invited</h1>
+      <p class="muted" id="invite-sub"></p>
+      <div id="invite-fields">
+        <label>Login name <input name="name" autocomplete="username" required maxlength="80"></label>
+        <label>Password <input name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="At least 8 characters"></label>
+        <label>Password again <input name="password2" type="password" autocomplete="new-password" minlength="8" required></label>
+        <button type="submit" class="primary block">Create my account</button>
+      </div>
+      <p class="error" id="invite-error"></p>
+      <p class="small" id="invite-login" hidden><a href="/">Go to the login page</a></p>
+    </form>
+  </section>
+
   <!-- The app -->
   <div id="v3-view" class="shell v3" hidden>
     <aside class="sidebar">
       <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"></div>
+      <span class="cust-name" id="cust-name" hidden></span>
       <nav class="nav">
         <div class="nav-section">Tasks</div>
         <button data-v3-nav="home" class="active"><span class="sq c-ink">H</span>Home</button>
@@ -45,6 +63,8 @@
         <button data-v3-nav="linkedin" class="admin-only"><span class="sq c-blue">LI</span>LinkedIn Setup</button>
         <button data-v3-nav="webhooks" class="admin-only"><span class="sq c-orange">WH</span>Webhooks</button>
         <button data-v3-nav="users" class="admin-only"><span class="sq c-teal">U</span>Users</button>
+        <div class="nav-section platform-only" hidden>playdesc</div>
+        <a href="/admin" class="nav-link platform-only" hidden><span class="sq c-red">A</span>Admin – customers</a>
       </nav>
       <div class="sidebar-foot">
         <span class="chip warn v3-mock" hidden title="Nothing is sent to LinkedIn">Test mode</span>
@@ -53,6 +73,7 @@
       </div>
     </aside>
     <div class="main">
+      <div class="cust-banner" id="cust-banner" hidden><span>You're viewing <strong id="cust-banner-name"></strong>'s app as playdesc's admin.</span> <button id="cust-back">Back to playdesc</button> <a href="/admin" id="cust-admin">Admin</a></div>
       <header class="crumb"><span class="sq c-ink" id="v3-crumb-sq">H</span><span id="v3-crumb-label">Home</span></header>
     <main class="v3-main">
       <section id="v3-home">
@@ -171,6 +192,7 @@
           <div class="settings-stack">
             <div class="panel" id="ai-panel">
               <h2>AI providers</h2>
+              <p class="notice" id="ai-shared" hidden>No own AI key yet – playdesc's AI is used. Add your own key below to use your own account instead.</p>
               <p class="small muted">Used to score prospects and write LinkedIn messages. <strong>Claude</strong> is used first; <strong>ChatGPT</strong> is used if no Claude key is set or a Claude request fails. Keys are stored encrypted and never shown again in full.</p>
               <div class="ai-grid">
                 <div class="ai-box">

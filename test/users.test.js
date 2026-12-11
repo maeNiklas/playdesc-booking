@@ -2,15 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { createApp } = require('../src/app');
-const { openDb } = require('../src/db');
-const { createMockClient } = require('../src/linkup');
-const { createOutreachService } = require('../src/outreach');
-const { createConnectionsService } = require('../src/connections');
-const { createOutgoingService } = require('../src/outgoing');
-const { createActivitiesService } = require('../src/activities');
-const { createCompaniesService } = require('../src/companies');
 const { hashPassword, verifyPassword } = require('../src/users');
-const { createTodayService } = require('../src/today');
+const { makeContextFactory } = require('../src/config');
 
 test('password hash', () => {
   const h = hashPassword('hemligt123');
@@ -21,14 +14,8 @@ test('password hash', () => {
 });
 
 async function startServer() {
-  const db = await openDb();
-  const linkup = createMockClient({ log: () => {} });
-  const ctx = { db, linkup, outreach: createOutreachService({ db, linkup, log: () => {} }), connections: null, outgoing: createOutgoingService({ db, allowHttp: true, log: () => {} }) };
-  ctx.activities = createActivitiesService({ db, linkup, log: () => {} });
-  ctx.companies = createCompaniesService({ db, linkup, listAccounts: () => ctx.connections.linkedinAccounts(), log: () => {} });
-  ctx.connections = createConnectionsService({ db, linkup, onNewContacts: async (ids) => { await ctx.activities.onNewContacts(ids); await ctx.outgoing.dispatch(ids); }, log: () => {} });
-  ctx.today = createTodayService({ db, linkup, ai: null, contextText: async () => '', listAccounts: () => ctx.connections.linkedinAccounts(), log: () => {} });
-  const app = createApp({ getCtx: async () => ctx, users: [{ name: 'Niklas', password: 'adminpass' }], sessionSecret: 's', serveStatic: false });
+  const getCtx = makeContextFactory({ mock: true, pgliteDir: '', sessionSecret: 's', missingLinkup: [], inviteExpiryDays: 30 });
+  const app = createApp({ getCtx, users: [{ name: 'Niklas', password: 'adminpass' }], sessionSecret: 's', serveStatic: false });
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, r));
   const base = `http://localhost:${server.address().port}`;

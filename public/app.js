@@ -48,7 +48,7 @@ function fmtDateTime(s) {
 }
 
 // ---------------- Login ----------------
-const VIEWS = ['#login-view', '#v3-view'];
+const VIEWS = ['#login-view', '#invite-view', '#v3-view'];
 function showOnly(sel) { VIEWS.forEach((v) => ($(v).hidden = v !== sel)); }
 function showLogin() { showOnly('#login-view'); }
 
@@ -276,6 +276,7 @@ async function loadAiSettings() {
     $('#ai-claude-workspace').value = c.claude.workspaceId || '';
     $('#ai-openai-model').value = c.openai.model || '';
     $('#ai-language').value = c.language;
+    $('#ai-shared').hidden = !c.shared;
   } catch (err) { toast(err.message, true); }
 }
 $$('[data-ai-save]').forEach((b) => b.addEventListener('click', async () => {
@@ -416,6 +417,18 @@ function showV3() {
   $('.v3-mock').hidden = !state.me.mock;
   $('#change-password').hidden = !state.me.canChangePassword;
   $$('#v3-view .admin-only').forEach((el) => (el.hidden = !admin));
+  // Which customer's copy of the app this is; playdesc's admin can switch between them.
+  const cust = state.me.customer || { id: 1, name: '' };
+  const viewingOther = state.me.platformAdmin && cust.id !== 1;
+  $('#cust-name').textContent = cust.name;
+  $('#cust-name').hidden = !cust.name || (cust.id === 1 && !state.me.platformAdmin);
+  $$('#v3-view .platform-only').forEach((el) => (el.hidden = !state.me.platformAdmin));
+  $('#cust-banner').hidden = !viewingOther;
+  $('#cust-banner-name').textContent = cust.name;
+  if (state.shownCustomer !== undefined && state.shownCustomer !== cust.id) {
+    try { sessionStorage.clear(); } catch { /* ignoreras */ }
+  }
+  state.shownCustomer = cust.id;
   showOnly('#v3-view');
   let page = null; let task = null;
   try { page = sessionStorage.getItem('pd_v3page'); task = sessionStorage.getItem('pd_v3task'); } catch { /* ignoreras */ }
@@ -887,8 +900,60 @@ $('#change-password').addEventListener('click', () => {
   d.returnValue = ''; d.showModal();
 });
 
+// ---------------- Back to playdesc (playdesc's admin viewing a customer) ----------------
+$('#cust-back').addEventListener('click', async () => {
+  try {
+    await api('/admin/tenants/1/open', { body: {} });
+    state.me = await api('/me');
+    showV3();
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------------- Accept an invitation (/?invite=…) ----------------
+async function showInvite(token) {
+  showOnly('#invite-view');
+  const f = $('#invite-form');
+  const fail = (msg) => {
+    $('#invite-title').textContent = 'Invitation';
+    $('#invite-sub').textContent = '';
+    $('#invite-fields').hidden = true;
+    $('#invite-error').textContent = msg;
+    $('#invite-login').hidden = false;
+  };
+  let inv;
+  try {
+    const res = await fetch('/api/invite/' + encodeURIComponent(token));
+    inv = await res.json().catch(() => ({}));
+    if (!res.ok) return fail(inv.error || 'This invitation link is not valid.');
+  } catch { return fail('Could not load the invitation. Check your connection and reload the page.'); }
+  $('#invite-title').textContent = `Join ${inv.customer}`;
+  $('#invite-sub').textContent = `You've been invited to ${inv.customer}'s playdesc. Choose a login name and a password.`;
+  f.elements.name.value = inv.name || inv.email || '';
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    $('#invite-error').textContent = '';
+    if (f.elements.password.value !== f.elements.password2.value) { $('#invite-error').textContent = "The passwords don't match."; return; }
+    const btn = $('button[type=submit]', f);
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/invite/' + encodeURIComponent(token), {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: f.elements.name.value, password: f.elements.password.value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+      history.replaceState(null, '', '/');
+      state.me = await api('/me');
+      showV3();
+      toast(`Welcome to ${inv.customer}!`);
+    } catch (err) { $('#invite-error').textContent = err.message; } finally { btn.disabled = false; }
+  };
+}
+
 // ---------------- Start ----------------
 (async () => {
+  const invite = new URLSearchParams(location.search).get('invite');
+  if (invite) return showInvite(invite);
   try { state.me = await api('/me'); } catch { return showLogin(); }
   showV3();
 })();
