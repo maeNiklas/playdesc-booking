@@ -6,6 +6,14 @@
       "destination": "/api"
     },
     {
+      "source": "/mcp",
+      "destination": "/api"
+    },
+    {
+      "source": "/mcp/(.*)",
+      "destination": "/api"
+    },
+    {
       "source": "/admin",
       "destination": "/admin.html"
     }
