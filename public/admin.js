@@ -292,16 +292,36 @@ function renderLinkedin(d) {
     return;
   }
   const mine = new Set(all ? [] : t.accountIds);
-  $('#ad-li-list').innerHTML = `<table class="grid ad-li"><thead><tr><th>Belongs to ${esc(t.name)}</th><th>Main</th><th>Status</th><th>Now used by</th></tr></thead><tbody>${
-    d.accounts.map((a) => {
-      const elsewhere = a.usedBy.filter((n) => n !== t.name && !n.startsWith(t.name + ' ('));
-      return `<tr>
-        <td><label class="ad-check"><input type="checkbox" name="acc" value="${esc(a.id)}" ${mine.has(a.id) ? 'checked' : ''}> <span><strong>${esc(a.name || '(unnamed)')}</strong><span class="muted small"> · ${esc(a.id)}</span></span></label></td>
-        <td><input type="radio" name="main" value="${esc(a.id)}" ${t.mainAccountId === a.id ? 'checked' : ''} aria-label="Main account"></td>
-        <td><span class="chip ${a.status === 'connected' ? 'ok' : 'warn'}">${esc(a.status || '–')}</span></td>
-        <td class="muted small">${elsewhere.length ? esc(elsewhere.join(', ')) : '–'}</td></tr>`;
-    }).join('')}</tbody></table>`;
-  syncAllToggle();
+  const row = (a) => {
+    const elsewhere = a.usedBy.filter((n) => n !== t.name && !n.startsWith(t.name + ' ('));
+    return `<tr>
+      <td><label class="ad-check"><input type="checkbox" name="acc" value="${esc(a.id)}" ${mine.has(a.id) ? 'checked' : ''}> <span><strong>${esc(a.name || '(unnamed)')}</strong><span class="muted small"> · ${esc(a.id)}</span></span></label></td>
+      <td><input type="radio" name="main" value="${esc(a.id)}" ${t.mainAccountId === a.id ? 'checked' : ''} aria-label="Main account"></td>
+      <td><span class="chip ${a.status === 'connected' ? 'ok' : 'warn'}">${esc(a.status || '–')}</span></td>
+      <td class="muted small">${elsewhere.length ? esc(elsewhere.join(', ')) : '–'}</td></tr>`;
+  };
+  const table = (list, head) => `<table class="grid ad-li"><thead><tr><th>${head}</th><th>Main</th><th>Status</th><th>Now used by</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table>`;
+  if (t.own) {
+    $('#ad-li-desc').textContent = 'Pick which LinkedIn accounts (connected in LinkupAPI) belong to your company. The main account is used for searches and messages.';
+    $('#ad-li-list').innerHTML = table(d.accounts, `Belongs to ${esc(t.name)}`);
+    $('#ad-li-save').hidden = false;
+    syncAllToggle();
+    return;
+  }
+  // Another customer: only its own accounts. Accounts of other customers (e.g. yours) stay out of sight
+  // unless you explicitly want to move one over.
+  const own = d.accounts.filter((a) => mine.has(a.id));
+  const others = d.accounts.filter((a) => !mine.has(a.id));
+  const who = (t.contactName || '').split(' ')[0] || 'the customer';
+  $('#ad-li-desc').textContent = `The LinkedIn accounts ${t.name} uses. Each person at ${t.name} connects their own LinkedIn as the first step after logging in, and it shows up here automatically. The main account is used for searches.`;
+  $('#ad-li-list').innerHTML = (own.length ? table(own, `${esc(t.name)}'s accounts`)
+    : `<p class="muted small ad-li-empty">No LinkedIn account yet. When ${esc(who)} logs in, the first step is to connect their own LinkedIn – it then appears here.</p>`)
+    + (others.length ? `<details class="ad-li-move"><summary class="small">Move an account from another customer (${others.length})</summary>
+        <p class="muted small">Only if an account that belongs to someone else should be used by ${esc(t.name)} instead. Ticking it takes it away from where it's used now.</p>
+        ${table(others, 'Account')}</details>` : '');
+  $('#ad-li-save').hidden = !own.length;
+  const move = $('.ad-li-move');
+  if (move) move.addEventListener('toggle', () => { $('#ad-li-save').hidden = !own.length && !move.open; });
 }
 function syncAllToggle() {
   const all = $('#ad-li-form').elements.all.checked && current?.tenant.own;

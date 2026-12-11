@@ -546,3 +546,6 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 @media (max-width: 860px) { .ad-grid { grid-template-columns: 1fr; } }
 
 .small-h { font-size: 14px; margin: 0 0 8px; }
+.ad-li-move { margin: 6px 0 12px; }
+.ad-li-move summary { cursor: pointer; color: #4b5563; }
+.ad-li-empty { margin: 8px 0 12px; }

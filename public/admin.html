@@ -125,12 +125,12 @@
 
           <div class="panel ad-section">
             <h2>LinkedIn accounts</h2>
-            <p class="muted small">Pick which LinkedIn accounts (connected in LinkupAPI) belong to this customer. The customer only sees and sends from these. The main account is used for searches and messages.</p>
+            <p class="muted small" id="ad-li-desc">Pick which LinkedIn accounts (connected in LinkupAPI) belong to this customer. The customer only sees and sends from these. The main account is used for searches and messages.</p>
             <form id="ad-li-form">
               <label class="ad-check" id="ad-li-all-row" hidden><input type="checkbox" name="all"> All accounts that aren't given to another customer</label>
               <div id="ad-li-list"></div>
               <p class="error" id="ad-li-error"></p>
-              <button type="submit" class="primary">Save LinkedIn accounts</button>
+              <button type="submit" class="primary" id="ad-li-save">Save LinkedIn accounts</button>
             </form>
             <details class="ad-key">
               <summary>Own LinkupAPI key <span id="ad-key-state" class="chip neutral"></span></summary>
