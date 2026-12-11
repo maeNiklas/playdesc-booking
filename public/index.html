@@ -318,7 +318,9 @@
             </div>
             <div class="panel" id="mcp-panel" hidden>
               <h2>Claude connector (MCP)</h2>
-              <p class="small muted">Lets Claude (or another AI assistant that supports MCP) read your company's data in playdesc: the LinkedIn network, contacts, activity, the Today list, companies and the watch list. A connector only ever reaches your company's own data and LinkedIn accounts. In Claude: <em>Settings → Connectors → Add custom connector</em> and paste the link.</p>
+              <p class="small muted">Lets Claude (or another AI assistant that supports MCP) read your company's data in playdesc: the LinkedIn network, contacts, activity, the Today list, companies and the watch list. A connector only ever reaches your company's own data and LinkedIn accounts.</p>
+              <p class="small"><strong>Easiest – sign in:</strong> in ChatGPT or Claude, add a custom connector with the address <code class="mcp-addr" id="mcp-addr"></code> <button type="button" class="small" id="mcp-addr-copy">Copy</button> and choose <em>OAuth</em> if asked. You then sign in to playdesc and click <em>Allow</em>.</p>
+              <p class="small muted"><strong>Or a secret link</strong> for apps without sign-in: create one below and paste it as the connector address.</p>
               <div id="mcp-list"></div>
               <div id="mcp-result" hidden>
                 <p class="small"><strong>Copy the link now</strong> – it's only shown once. Anyone with the link can read your data, so treat it like a password.</p>

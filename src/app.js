@@ -8,6 +8,7 @@ const { verifyWebhookSignature } = require('./linkup');
 const { hashPassword, verifyPassword, validateName, validatePassword, validateRole } = require('./users');
 const { parseCompanyInput, lookupResponse } = require('./companies');
 const { createMcpTokens, createMcpHandler } = require('./mcp');
+const { createOAuthRouter } = require('./oauth');
 const { createWebsiteReader, websiteToContext } = require('./website');
 
 /**
@@ -154,8 +155,14 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   // ---------- MCP connector (one secret link per customer, only that customer's data) ----------
   let mcpTokensP = null;
   const mcpTokens = async () => (mcpTokensP = mcpTokensP || getCtx.root().then(({ db }) => createMcpTokens(db)));
-  const mcpHandler = createMcpHandler({ getCtx, tokens: { resolve: async (t) => (await mcpTokens()).resolve(t) } });
+  const mcpHandler = createMcpHandler({ getCtx, tokens: { resolve: async (t) => (await mcpTokens()).resolve(t) },
+    metadataUrl: (req) => `${originOf(req)}/.well-known/oauth-protected-resource` });
   app.all(['/mcp', '/mcp/:token'], wrap(mcpHandler));
+  // Sign-in with OAuth for MCP clients that connect through the browser (ChatGPT, Claude …)
+  app.use(createOAuthRouter({
+    getRootDb: async () => (await getCtx.root()).db, mcpTokens, resolveSession: (req) => resolveSession(req),
+    originOf: (req) => originOf(req), sign: (v) => sign(v),
+  }));
   const mcpOut = (req, c) => ({ id: c.id, name: c.name, createdBy: c.created_by, createdAt: c.created_at, lastUsedAt: c.last_used_at });
   const mcpCreate = async (req, tenantId) => {
     const { connector, token } = await (await mcpTokens()).create(tenantId, { name: (req.body || {}).name, by: req.user });
@@ -279,31 +286,40 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ ok: true });
   });
 
-  app.use('/api', wrap(async (req, res, next) => {
+  /** Who is logged in (from the session cookie): { account, tenantId, tenant, session } or { status, error }. */
+  async function resolveSession(req) {
     const s = readToken(getCookie(req));
-    if (!s) return res.status(401).json({ error: 'Not logged in.' });
+    if (!s) return { status: 401, error: 'Not logged in.' };
     const tid = Number(s.tid) || 1;
     const { tenants } = await getCtx.root();
     const tenant = await tenants.get(tid);
-    if (!tenant) return res.status(401).json({ error: 'This account no longer exists.' });
+    if (!tenant) return { status: 401, error: 'This account no longer exists.' };
+    let account;
     if (s.uid) {
       // Account in the database: check that it still exists (deleted users are logged out immediately).
       const { db } = await getCtx(tid);
       const u = await db.get('SELECT id, name, role FROM users WHERE id = $1', [s.uid]);
-      if (!u) return res.status(401).json({ error: 'This account no longer exists.' });
-      if (tenant.status !== 'active') return res.status(403).json({ error: 'This account is paused. Contact playdesc.' });
-      req.account = { id: u.id, name: u.name, role: u.role, fixed: false, platformAdmin: false };
+      if (!u) return { status: 401, error: 'This account no longer exists.' };
+      if (tenant.status !== 'active') return { status: 403, error: 'This account is paused. Contact playdesc.' };
+      account = { id: u.id, name: u.name, role: u.role, fixed: false, platformAdmin: false };
     } else {
-      if (users.length && !envUser(s.name)) return res.status(401).json({ error: 'This account no longer exists.' });
+      if (users.length && !envUser(s.name)) return { status: 401, error: 'This account no longer exists.' };
       const platformAdmin = users.length > 0 && isPlatformAdminName(s.name);
       // Fixed accounts belong to playdesc; only the platform admin can open other customers.
-      if (tid !== 1 && !platformAdmin) return res.status(401).json({ error: 'Not logged in.' });
-      req.account = { id: null, name: s.name, role: 'admin', fixed: true, platformAdmin };
+      if (tid !== 1 && !platformAdmin) return { status: 401, error: 'Not logged in.' };
+      account = { id: null, name: s.name, role: 'admin', fixed: true, platformAdmin };
     }
-    req.tenantId = tid;
-    req.tenant = tenant;
-    req.session = s;
-    req.user = req.account.name;
+    return { account, tenantId: tid, tenant, session: s };
+  }
+
+  app.use('/api', wrap(async (req, res, next) => {
+    const r = await resolveSession(req);
+    if (r.error) return res.status(r.status).json({ error: r.error });
+    req.account = r.account;
+    req.tenantId = r.tenantId;
+    req.tenant = r.tenant;
+    req.session = r.session;
+    req.user = r.account.name;
     next();
   }));
 

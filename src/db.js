@@ -441,6 +441,32 @@ const PLATFORM_SCHEMA = `
     last_used_at TIMESTAMPTZ,
     revoked_at TIMESTAMPTZ
   );
+  -- OAuth for the MCP connector (ChatGPT, Claude …): registered apps, one-time codes, refresh tokens
+  CREATE TABLE IF NOT EXISTS platform.oauth_clients (
+    client_id TEXT PRIMARY KEY,
+    client_name TEXT NOT NULL DEFAULT '',
+    redirect_uris TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS platform.oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    tenant_id INTEGER NOT NULL,
+    user_name TEXT NOT NULL DEFAULT '',
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ
+  );
+  CREATE TABLE IF NOT EXISTS platform.oauth_refresh (
+    token_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    tenant_id INTEGER NOT NULL,
+    mcp_token_id INTEGER NOT NULL,
+    user_name TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    revoked_at TIMESTAMPTZ
+  );
   CREATE TABLE IF NOT EXISTS platform.invites (
     id SERIAL PRIMARY KEY,
     tenant_id INTEGER NOT NULL REFERENCES platform.tenants(id) ON DELETE CASCADE,

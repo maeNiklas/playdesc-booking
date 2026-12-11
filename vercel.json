@@ -6,6 +6,14 @@
       "destination": "/api"
     },
     {
+      "source": "/.well-known/(.*)",
+      "destination": "/api"
+    },
+    {
+      "source": "/oauth/(.*)",
+      "destination": "/api"
+    },
+    {
       "source": "/mcp",
       "destination": "/api"
     },

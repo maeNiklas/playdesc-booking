@@ -618,3 +618,4 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .lim-card-head { flex-wrap: nowrap; }
 .lim-card-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lim-card-head .chip { flex-shrink: 0; }
+.mcp-addr { background: #f3f4f6; padding: 2px 6px; border-radius: 6px; word-break: break-all; }

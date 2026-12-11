@@ -479,6 +479,8 @@ $('#mcp-new').addEventListener('click', async () => {
     loadMcp();
   } catch (err) { toast(err.message, true); }
 });
+$('#mcp-addr').textContent = `${location.origin}/mcp`;
+$('#mcp-addr-copy').addEventListener('click', () => { navigator.clipboard?.writeText(`${location.origin}/mcp`); toast('Address copied'); });
 $('#mcp-copy').addEventListener('click', () => { $('#mcp-link').select(); navigator.clipboard?.writeText($('#mcp-link').value); toast('Link copied'); });
 
 // ---------------- AI settings ----------------

@@ -26,6 +26,9 @@ function createMcpTokens(rootDb) {
       const r = await rootDb.get('UPDATE platform.mcp_tokens SET revoked_at = now() WHERE id = $1 AND tenant_id = $2 AND revoked_at IS NULL RETURNING id', [id, tenantId]);
       return !!r;
     },
+    async get(id) {
+      return rootDb.get(`SELECT ${COLS}, revoked_at FROM platform.mcp_tokens WHERE id = $1`, [id]);
+    },
     /** The connector a token belongs to, or null. */
     async resolve(token) {
       if (!token || !String(token).startsWith(TOKEN_PREFIX)) return null;
@@ -192,7 +195,7 @@ const TOOLS = [
 ];
 
 /** Express handler for /mcp and /mcp/:token. */
-function createMcpHandler({ getCtx, tokens, log = console.log }) {
+function createMcpHandler({ getCtx, tokens, metadataUrl = null, log = console.log }) {
   const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
 
   async function handleOne(msg, auth) {
@@ -230,6 +233,11 @@ function createMcpHandler({ getCtx, tokens, log = console.log }) {
   }
 
   return async function mcpHandler(req, res) {
+    const hasToken = !!(req.params.token || req.headers.authorization);
+    if (req.method === 'GET' && !hasToken && metadataUrl) {
+      res.set('WWW-Authenticate', `Bearer resource_metadata="${metadataUrl(req)}"`);
+      return res.status(401).json(rpcError(null, -32001, 'Sign in to playdesc to connect.'));
+    }
     if (req.method === 'GET' || req.method === 'DELETE') return res.status(405).set('Allow', 'POST').json(rpcError(null, -32000, 'Use POST.'));
     if (req.method !== 'POST') return res.status(405).end();
     const token = req.params.token || (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -242,7 +250,11 @@ function createMcpHandler({ getCtx, tokens, log = console.log }) {
         if (tenant && tenant.status === 'active') auth = { connector, tenant };
       }
     } catch (err) { log(`MCP auth failed: ${err.message}`); }
-    if (!auth) return res.status(401).json(rpcError(null, -32001, 'Invalid or revoked connector link.'));
+    if (!auth) {
+      // Tells OAuth-capable clients (ChatGPT, Claude …) where to sign in.
+      if (metadataUrl && !req.params.token) res.set('WWW-Authenticate', `Bearer resource_metadata="${metadataUrl(req)}"`);
+      return res.status(401).json(rpcError(null, -32001, token ? 'Invalid or revoked connector link.' : 'Sign in to playdesc to connect.'));
+    }
     const body = req.body;
     const batch = Array.isArray(body);
     const out = (await Promise.all((batch ? body : [body]).map((m) => handleOne(m, auth)))).filter(Boolean);
