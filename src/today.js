@@ -134,7 +134,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     // earlier keep the old one. Map them to the current account with the same name, so the person
     // still counts as connected to the account we send from.
     let current = null;
-    try { current = await listAccounts(); } catch { /* keep the stored ids */ }
+    try { current = await listAccounts(); } catch (err) { log(`Could not list LinkedIn accounts: ${err.message}`); }
     const byId = new Map((current || []).map((a) => [a.id, a]));
     const byName = new Map((current || []).filter((a) => a.name).map((a) => [String(a.name).toLowerCase(), a]));
     const out = {};
@@ -146,7 +146,8 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         acc = { id: same.id, name: same.name };
       }
       const list = (out[r.profile_url] ||= []);
-      if (!list.some((x) => x.id === acc.id)) list.push(acc);
+      // One entry per account (also when the account list couldn't be read: same name = same account).
+      if (!list.some((x) => x.id === acc.id || (x.name && String(x.name).toLowerCase() === String(acc.name).toLowerCase()))) list.push(acc);
     }
     return out;
   }

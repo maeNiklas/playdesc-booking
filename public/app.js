@@ -660,7 +660,7 @@ function v3Card(it, accounts) {
       <div class="v3-who">
         <div class="pr-name">${tlLink(it.profile_url, esc(it.name || 'Unknown'))}</div>
         <div class="pr-title">${esc(it.headline || '')}${it.company && !String(it.headline || '').includes(it.company) ? ` · ${esc(it.company)}` : ''}</div>
-        <div class="pr-meta">${it.accounts.length ? it.accounts.map((a) => `<span class="chip info">Connected to ${esc(a.name)}</span>`).join('') : '<span class="chip neutral">Not connected</span>'}</div>
+        <div class="pr-meta">${it.accounts.length ? [...new Set(it.accounts.map((a) => a.name))].map((n) => `<span class="chip info">Connected to ${esc(n)}</span>`).join('') : '<span class="chip neutral">Not connected</span>'}</div>
       </div>
       <div class="pr-score ${scoreClass(it.priority)}" title="Priority (0–100)">${it.priority}</div>
     </div>

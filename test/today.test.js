@@ -166,6 +166,10 @@ test('connections stored under an old account id still count after the account w
   const { items } = await svc.build({ source: 'all' });
   const karin = items.find((i) => i.name === 'Karin Ström');
   assert.deepEqual(karin.accounts, [{ id: 'a1', name: 'Niklas' }]);
+  // Synced under both the old and the new id: still shown once.
+  await db.run("INSERT INTO linkedin_connections (account_id, account_name, profile_url, name, baseline) VALUES ('a1', 'Niklas', $1, 'Karin Ström', true)", [URL('karin')]);
+  const again = (await svc.get((await db.get('SELECT list_id FROM today_items WHERE id = $1', [karin.id])).list_id)).items.find((i) => i.name === 'Karin Ström');
+  assert.deepEqual(again.accounts, [{ id: 'a1', name: 'Niklas' }]);
   const draft = await svc.generate({ itemId: karin.id, senderAccountId: 'a1' });
   assert.equal(draft.mode, 'message');
   assert.ok(prompts.at(-1).system.includes('existing first-degree connection'));
