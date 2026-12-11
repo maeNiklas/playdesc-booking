@@ -474,6 +474,7 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .v3-signals ul { margin: 6px 0 0; padding-left: 4px; list-style: none; display: grid; gap: 6px; }
 .v3-quote { color: #374151; margin: 2px 0 0 22px; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .v3-research { margin-top: 8px; font-size: 13.5px; }
+.v3-history-note { font-size: 12.5px; color: #4b5563; margin: 2px 0 6px; }
 .v3-research-wait { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: #374151; }
 .v3-research-done { border: 1px solid #e9d5ff; background: #faf5ff; border-radius: var(--radius); padding: 8px 12px; }
 .v3-research-done summary { cursor: pointer; }

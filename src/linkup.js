@@ -163,6 +163,18 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
     async sendMessage(profileUrl, messageText) {
       return call('messages', 'send', { profile_url: profileUrl, message_text: messageText });
     },
+    /** Messages between a given connected account and the person, newest first. Never marks as read. */
+    async getConversationFor(forAccountId, profileUrl, { count = 20 } = {}) {
+      try {
+        const data = await call('messages', null, null, { account_id: forAccountId, action: 'get_conversation', params: { profile_url: profileUrl, count } });
+        return { messages: data.messages || [], nextCursor: data.next_cursor || null, total: data.total_message_count ?? null };
+      } catch (err) {
+        if (err.status === 404 || /NOT_FOUND|no conversation|not found/i.test(`${err.code} ${err.subCode} ${err.message}`)) {
+          return { messages: [], nextCursor: null, total: 0 };
+        }
+        throw err;
+      }
+    },
     /** Messages with the person, newest first. Never marks as read. Costs 1 credit per 10 messages. */
     async getConversation(profileUrl, { count = 20, cursor } = {}) {
       const params = { profile_url: profileUrl, count };
@@ -367,6 +379,7 @@ function createMockClient({ log = console.log } = {}) {
       Object.assign(l, { status: 'used', account_id: accId });
       return l.success_url || null;
     },
+    async getConversationFor(forAccountId, url) { return this.getConversation(url); },
     async getConversation(url) {
       if (!/connected/i.test(url) && !accepted.has(url)) return { messages: [], nextCursor: null, total: 0 };
       const now = mockStartedAt; // fixed so the same mock post gets the same id every time

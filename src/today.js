@@ -256,12 +256,64 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     }
   }
 
+  /** The LinkedIn conversation between the sending account and the person, oldest first. */
   async function conversationWith(senderId, url) {
-    if (!linkup.getConversation || senderId !== linkup.accountId) return [];
+    let messages = [];
     try {
-      const { messages } = await linkup.getConversation(url, { count: 8 });
-      return (messages || []).slice(0, 8).reverse().map((m) => `${m.sender_info?.is_me ? 'Us' : 'Them'} (${iso(m.timestamp) || '?'}): ${clip(m.text, 400)}`);
-    } catch { return []; }
+      if (linkup.getConversationFor) ({ messages } = await linkup.getConversationFor(senderId, url, { count: CONVO_COUNT }));
+      else if (linkup.getConversation && senderId === linkup.accountId) ({ messages } = await linkup.getConversation(url, { count: CONVO_COUNT }));
+    } catch { return { ok: false, messages: [] }; }
+    return {
+      ok: true,
+      messages: (messages || []).slice(0, CONVO_COUNT).reverse()
+        .map((m) => ({ fromUs: !!m.sender_info?.is_me, at: m.timestamp ? new Date(m.timestamp) : null, text: String(m.text || '').trim() || (m.attachments?.length ? '[attachment]' : '') }))
+        .filter((m) => m.text),
+    };
+  }
+
+  /** Everything we know about earlier contact between the sender and the recipient. */
+  async function historyBetween(sender, it) {
+    const convo = await conversationWith(sender.id, it.profile_url);
+    const sent = await db.all(`SELECT text, mode, sent_at, sender_account_id, sender_account_name FROM prospect_messages
+      WHERE person_key = $1 AND status = 'sent' ORDER BY sent_at DESC LIMIT 6`, [it.key]);
+    const fromSender = sent.filter((h) => h.sender_account_id === sender.id);
+    const fromColleagues = sent.filter((h) => h.sender_account_id !== sender.id);
+    const conn = await db.get('SELECT detected_at, baseline FROM linkedin_connections WHERE account_id = $1 AND profile_url = $2', [sender.id, it.key]);
+    const first = String(it.name || '').split(' ')[0] || 'them';
+    const msgs = convo.messages;
+    const last = msgs[msgs.length - 1];
+    const lastOurs = [...msgs].reverse().find((m) => m.fromUs);
+    const lastTheirs = [...msgs].reverse().find((m) => !m.fromUs);
+    // Our own sends since their last reply (LinkedIn conversation first; our records if it couldn't be read).
+    const unanswered = msgs.length
+      ? msgs.filter((m) => m.fromUs && (!lastTheirs || m.at > lastTheirs.at)).length
+      : fromSender.filter((h) => h.mode === 'message').length;
+    const daysAgo = (d) => (d ? Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 86400e3)) : null);
+
+    let situation;
+    if (msgs.length && last && !last.fromUs) {
+      situation = `${first} wrote last (${daysAgo(last.at)} days ago) and is waiting for an answer from the sender. Reply to what they actually said first.`;
+    } else if (msgs.length && unanswered) {
+      situation = `The sender wrote last (${daysAgo(lastOurs?.at)} days ago) and ${first} has not answered ${unanswered === 1 ? 'that message' : `the last ${unanswered} messages`}. This is a follow-up: do not repeat the earlier message, add something new and make it easy to answer – no guilt-tripping about the missing reply.`;
+    } else if (!msgs.length && fromSender.length) {
+      situation = `The sender has contacted ${first} before (${fromSender.map((h) => `${h.mode === 'invite' ? 'connection request' : 'message'} ${daysAgo(h.sent_at)} days ago`).join(', ')}) without any conversation following. Treat this as a follow-up, not a first contact.`;
+    } else if (!convo.ok) {
+      situation = `The LinkedIn conversation with ${first} could not be read right now, so there may be earlier messages we cannot see. Write so it works both as a first message and as a continuation – do not claim it is the first contact.`;
+    } else if (!msgs.length) {
+      situation = `There is no earlier conversation between the sender and ${first}. This is the first message${conn && !conn.baseline ? ` – they connected ${daysAgo(conn.detected_at)} days ago` : ''}.`;
+    }
+    const lines = msgs.map((m) => `${m.fromUs ? `${sender.name} (sender)` : first} · ${m.at ? iso(m.at) : '?'}: ${clip(m.text, 500)}`);
+
+    // A short note for the person who sends the message, shown on the draft.
+    let note;
+    if (msgs.length) {
+      note = `Based on the conversation with ${first} (${msgs.length} ${msgs.length === 1 ? 'message' : 'messages'}`
+        + `${last ? `, last from ${last.fromUs ? sender.name : first}${last.at ? ` on ${iso(last.at)}` : ''}` : ''})`;
+    } else if (fromSender.length) note = `Follow-up on ${fromSender.length === 1 ? 'an earlier message' : `${fromSender.length} earlier messages`} from ${sender.name}`;
+    else note = convo.ok ? `No earlier conversation between ${sender.name} and ${first}` : `Couldn't read the earlier conversation from LinkedIn`;
+    if (fromColleagues.length) note += ` · ${fromColleagues[0].sender_account_name || 'a colleague'} has also contacted ${first}`;
+
+    return { messages: msgs, lines, fromSender, fromColleagues, situation, note, waitingOnUs: !!(last && !last.fromUs), unanswered };
   }
 
   // ---------- Write the message ----------
@@ -284,8 +336,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       else if (status === 'pending_sent') throw httpError(409, `${sender.name} has already sent ${it.name} a connection request that is waiting for a reply.`);
       else mode = 'invite';
     }
-    const history = await db.all(`SELECT text, mode, sent_at, sender_account_name FROM prospect_messages WHERE person_key = $1 AND status = 'sent' ORDER BY sent_at DESC LIMIT 3`, [it.key]);
-    const conversation = mode === 'message' ? await conversationWith(sender.id, it.profile_url) : [];
+    const hist = await historyBetween(sender, it);
     const viewedSender = it.signals.some((s) => s.type === 'viewer' && s.viewed_account_id === sender.id);
     const research = await db.get(`SELECT * FROM person_research WHERE person_key = $1 AND status = 'completed'
       AND created_at > now() - interval '${RESEARCH_FRESH_DAYS} days' ORDER BY id DESC LIMIT 1`, [it.key]);
@@ -298,7 +349,13 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       mode === 'message'
         ? 'Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Open with the most relevant concrete thing we know about them right now (their activity, their role), connect it to how the sender\'s company can help, and end with one low-friction question. No subject line.'
         : 'Write the note for a LinkedIn connection request. At most 280 characters. Give a genuine, specific reason to connect based on what we know about them. No sales pitch, no links.',
-      'If there is an earlier conversation, continue it naturally – do not repeat what was already said and do not introduce yourself again.',
+      'The history between the sender and the recipient decides what kind of message this is. Read it first and write the next natural message in that relationship:',
+      '- If there is an earlier conversation, continue it: match its tone and level of familiarity, refer back to what was said when it helps, and never introduce the sender or the company again as if they had not met.',
+      '- If the recipient wrote last, answer what they said before anything else. If they asked a question, answer it. If they said no, not now, or asked not to be contacted, respect it – write a short, gracious reply or, only if a long time has passed and there is a clear new reason, a light check-in.',
+      '- If the sender wrote last without an answer, this is a follow-up: short, adds something new (often the current signal), no "just following up" or "bumping this", no reproach.',
+      '- Never repeat a sentence, question or offer that was already sent. Do not contradict anything the sender said earlier.',
+      '- If a colleague has already been in touch, do not act as if the company has never contacted them.',
+      '- If there is no history, write a first message.',
       viewedSender
         ? 'The recipient recently viewed the sender\'s LinkedIn profile; you may mention it lightly and naturally, never in a pushy way.'
         : 'Never say that we track, watch or monitor them, and do not mention profile views.',
@@ -324,23 +381,29 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       '',
       `Why contact them today: ${it.why}`,
       it.approach ? `Suggested approach: ${it.approach}` : null,
-      history.length ? `\nMessages we sent them before:\n${history.map((h) => `- ${iso(h.sent_at)} (${h.mode === 'invite' ? 'connection request' : 'message'}): ${clip(h.text, 300)}`).join('\n')}` : null,
-      conversation.length ? `\nRecent LinkedIn conversation (oldest first):\n${conversation.join('\n')}` : null,
+      '',
+      `History between ${sender.name} and ${it.name}:`,
+      hist.situation || null,
+      hist.lines.length ? `LinkedIn conversation (oldest first):\n${hist.lines.join('\n')}` : null,
+      !hist.lines.length && hist.fromSender.length ? `Sent earlier from ${sender.name}:\n${hist.fromSender.map((h) => `- ${iso(h.sent_at)} (${h.mode === 'invite' ? 'connection request note' : 'message'}): ${clip(h.text, 400)}`).join('\n')}` : null,
+      hist.fromColleagues.length ? `Sent earlier by colleagues:\n${hist.fromColleagues.map((h) => `- ${iso(h.sent_at)} from ${h.sender_account_name || '?'} (${h.mode === 'invite' ? 'connection request note' : 'message'}): ${clip(h.text, 300)}`).join('\n')}` : null,
       rs ? `\nWeb research (${iso(research.created_at)}, identity match: ${rs.identity?.confidence || '?'}):\n${researchText(rs)}` : null,
     ].filter((x) => x != null).join('\n');
     const first = String(it.name || '').split(' ')[0];
     const r = await ai.generateJSON({
       system, prompt, schema: TEXT_SCHEMA, name: 'linkedin_text',
-      mockResult: () => ({ text: mode === 'message'
+      mockResult: () => ({ text: mode === 'message' && hist.waitingOnUs
+        ? `Hi ${first}, thanks for your message – ${it.signals[0]?.title ? `and I saw: ${it.signals[0].title.toLowerCase()}.` : 'good to hear from you.'} Happy to continue the conversation – what would be most useful for you?`
+        : mode === 'message'
         ? `Hi ${first}, ${it.signals[0]?.title ? `I noticed: ${it.signals[0].title.toLowerCase()}.` : ''} That's close to what we help teams with every day. How are you handling it today?`
         : `Hi ${first}, ${it.signals[0]?.title ? `${it.signals[0].title.toLowerCase()} caught my eye` : 'your work caught my eye'} – would be great to connect.` }),
     });
     let text = String(r.data.text || '').trim();
     text = mode === 'invite' ? fitInviteNote(text) : text.slice(0, MESSAGE_MAX);
     await db.run("UPDATE prospect_messages SET status = 'discarded' WHERE lookup_id IS NULL AND person_key = $1 AND status = 'draft'", [it.key]);
-    const row = await db.get(`INSERT INTO prospect_messages (lookup_id, today_item_id, person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status, provider, model, created_by)
-      VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11) RETURNING *`,
-    [it.id, it.key, it.name, it.profile_url, sender.id, sender.name, mode, text, r.provider, r.model, user || '']);
+    const row = await db.get(`INSERT INTO prospect_messages (lookup_id, today_item_id, person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status, provider, model, created_by, history_note)
+      VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11, $12) RETURNING *`,
+    [it.id, it.key, it.name, it.profile_url, sender.id, sender.name, mode, text, r.provider, r.model, user || '', hist.note]);
     return row;
   }
 
@@ -426,6 +489,8 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
 }
 
 const RESEARCH_FRESH_DAYS = 30;
+// How many of the latest LinkedIn messages between sender and recipient the AI reads before writing.
+const CONVO_COUNT = 20;
 const asJson = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
 function publicResearch(r) {
   return { id: r.id, status: r.status, result: r.result ? asJson(r.result) : null, sources: r.sources ? asJson(r.sources) : [], error: r.error,

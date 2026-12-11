@@ -49,7 +49,7 @@ async function setup({ aiFails = false } = {}) {
   await db.run("INSERT INTO linkedin_connections (account_id, account_name, profile_url, name, job_title, baseline) VALUES ('a2', 'Lisa', $1, 'Olle Ny', 'CTO', false)", [URL('olle')]);
   await db.run(`INSERT INTO prospect_messages (person_key, person_name, profile_url, sender_account_id, mode, text, status, sent_at)
     VALUES ($1, 'Olle Ny', $1, 'a2', 'message', 'Hi', 'sent', now())`, [URL('olle')]);
-  return { db, svc, calls, prompts };
+  return { db, svc, calls, prompts, linkup };
 }
 
 test('signals are merged per person; low scores and recently contacted people are left out', async () => {
@@ -108,6 +108,53 @@ test('the message uses the context, the profile, the signals and the conversatio
   assert.ok(inv.text.length <= 300);
   assert.equal(calls.filter((c) => c[0] === 'profile').length, 1);
   assert.match(prompts.at(-1).system, /do not mention profile views/);
+});
+
+test('the message takes the history between sender and recipient into account', async () => {
+  const { svc, prompts, db, linkup } = await setup();
+  const day = 86400e3;
+  let convo = [];
+  linkup.getConversationFor = async (acc) => ({ messages: acc === 'a1' ? convo : [] });
+  const { items } = await svc.build({ source: 'all' });
+  const karin = items.find((i) => i.name === 'Karin Ström');
+
+  // Karin answered last: the reply comes first.
+  convo = [
+    { text: 'Sounds interesting – what would it cost for 10 reps?', timestamp: Date.now() - 2 * day, sender_info: { is_me: false } },
+    { text: 'Hi Karin, saw your post on outbound. Worth a chat?', timestamp: Date.now() - 5 * day, sender_info: { is_me: true } },
+  ];
+  let d = await svc.generate({ itemId: karin.id, senderAccountId: 'a1' });
+  let p = prompts.at(-1);
+  assert.match(p.prompt, /History between Niklas and Karin Ström/);
+  assert.match(p.prompt, /Karin wrote last \(2 days ago\) and is waiting for an answer/);
+  assert.match(p.prompt, /Niklas \(sender\) · .*: Hi Karin, saw your post[\s\S]*Karin · .*what would it cost for 10 reps/);
+  assert.match(p.system, /answer what they said before anything else/);
+  assert.match(d.history_note, /Based on the conversation with Karin \(2 messages, last from Karin/);
+
+  // Two unanswered messages from us: a follow-up, not a repeat.
+  convo = [
+    { text: 'Any thoughts?', timestamp: Date.now() - 3 * day, sender_info: { is_me: true } },
+    { text: 'Hi Karin, worth a chat?', timestamp: Date.now() - 10 * day, sender_info: { is_me: true } },
+  ];
+  d = await svc.generate({ itemId: karin.id, senderAccountId: 'a1' });
+  p = prompts.at(-1);
+  assert.match(p.prompt, /The sender wrote last \(3 days ago\) and Karin has not answered the last 2 messages/);
+  assert.match(p.prompt, /follow-up/);
+
+  // No conversation, but a colleague contacted her before.
+  convo = [];
+  await db.run(`INSERT INTO prospect_messages (person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status, sent_at)
+    VALUES ($1, 'Karin Ström', $1, 'a2', 'Lisa', 'invite', 'Hi Karin, would love to connect', 'sent', now() - interval '20 days')`, [URL('karin')]);
+  d = await svc.generate({ itemId: karin.id, senderAccountId: 'a1' });
+  p = prompts.at(-1);
+  assert.match(p.prompt, /no earlier conversation between the sender and Karin/);
+  assert.match(p.prompt, /Sent earlier by colleagues:\n- .* from Lisa \(connection request note\): Hi Karin, would love to connect/);
+  assert.match(d.history_note, /No earlier conversation between Niklas and Karin · Lisa has also contacted Karin/);
+
+  // Reading the conversation failed: says so instead of pretending there is none.
+  linkup.getConversationFor = async () => { throw new Error('down'); };
+  d = await svc.generate({ itemId: karin.id, senderAccountId: 'a1' });
+  assert.match(d.history_note, /Couldn't read the earlier conversation/);
 });
 
 test('the match level decides which activity counts', async () => {
