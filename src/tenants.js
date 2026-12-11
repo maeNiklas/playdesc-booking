@@ -92,6 +92,19 @@ function createTenantsService({ db, secret, log = console.log }) {
     return get(t.id, { fresh: true });
   }
 
+  /** Gives a customer back its own default account (from Vercel) when its list is empty and no other customer has it. */
+  async function reclaimDefault(t, accountId) {
+    if (!accountId || !Array.isArray(t.account_ids) || t.account_ids.length) return t;
+    for (const o of await all({ fresh: true })) {
+      if (o.id === t.id || !Array.isArray(o.account_ids) || !o.account_ids.includes(accountId)) continue;
+      if (!!o.linkup_api_key === !!t.linkup_api_key && (!o.linkup_api_key || apiKeyOf(o) === apiKeyOf(t))) return t;
+    }
+    await db.run("UPDATE platform.tenants SET account_ids = $1::jsonb, main_account_id = $2 WHERE id = $3 AND account_ids = '[]'::jsonb", [JSON.stringify([accountId]), accountId, t.id]);
+    invalidate();
+    log(`Default LinkedIn account given back to ${t.name}`);
+    return get(t.id, { fresh: true });
+  }
+
   async function create({ name, by, ...details }) {
     const n = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 100);
     if (!n) throw httpError(400, 'The customer needs a name.');
@@ -248,7 +261,7 @@ function createTenantsService({ db, secret, log = console.log }) {
   }
 
   return {
-    all, get, invalidate, create, update, remove, apiKeyOf, allowedAccounts, tenantForAccount, pinAccounts,
+    all, get, invalidate, create, update, remove, apiKeyOf, allowedAccounts, tenantForAccount, pinAccounts, reclaimDefault,
     loginFor, nameTaken, setLogin, removeLogin,
     createInvite, listInvites, revokeInvite, renewInvite, markInviteEmail, inviteByToken, markInviteUsed,
   };

@@ -132,6 +132,13 @@ function makeContextFactory(config) {
         }
       } catch (err) { console.error(`Could not pin LinkedIn accounts for ${t.name}:`, err.message); }
     }
+    if (t.id === 1 && !t.linkup_api_key && config.accountId && !config.mock && Array.isArray(t.account_ids) && !t.account_ids.length) {
+      // Mindwile's own account from Vercel comes back if it is still connected and no other customer has it.
+      try {
+        const { items } = await keyClient(t, tenants).listAccounts();
+        if ((items || []).some((a) => a.account_id === config.accountId)) t = await tenants.reclaimDefault(t, config.accountId);
+      } catch (err) { console.error('Reclaim default account:', err.message); }
+    }
     const allowed = async () => tenants.allowedAccounts((await tenants.get(t.id)) || t);
     const linkup = scopeLinkup(baseLinkup(t, tenants), allowed, t.main_account_id);
     const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays });

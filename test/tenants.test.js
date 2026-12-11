@@ -397,3 +397,20 @@ test('LinkedIn accounts never mix between customers', async () => {
     assert.equal((await root.tenants.tenantForAccount('someone-elses-account')), null);
   } finally { server.close(); }
 });
+
+test('an empty Mindwile list gets its own default account back unless another customer has it', async () => {
+  const { server, call, login, getCtx } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const { tenants } = await getCtx.root();
+    await call('/api/me', { cookie: niklas });
+    await tenants.update(1, { accountIds: [], mainAccountId: null });
+    let mw = await tenants.reclaimDefault(await tenants.get(1, { fresh: true }), 'mock-account');
+    assert.deepEqual(mw.account_ids, ['mock-account']);
+    assert.equal(mw.main_account_id, 'mock-account');
+    const { tenant } = (await call('/api/admin/tenants', { cookie: niklas, body: { name: 'Kevin Co' } })).body;
+    await tenants.update(tenant.id, { accountIds: ['mock-account'] });
+    mw = await tenants.reclaimDefault(await tenants.get(1, { fresh: true }), 'mock-account');
+    assert.deepEqual(mw.account_ids, []);
+  } finally { server.close(); }
+});
