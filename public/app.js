@@ -405,7 +405,7 @@ const scoreClass = (s) => (s == null ? 's-none' : s >= 75 ? 's-high' : s >= 50 ?
 const V3_TASKS = {
   all: { title: 'Who should I work on today?', empty: 'Nobody stands out right now. Add Context or watch more contacts – then try again.' },
   viewers: { title: 'Who viewed my profile?', empty: 'No relevant profile viewers in the last 30 days (only viewers the AI scored 40+ are included).' },
-  activity: { title: 'Who is talking about what we do?', empty: 'No watched contact has done anything related to your Context in the last 30 days.' },
+  activity: { title: 'Who is talking about what we do?', empty: 'No watched contact has done anything that matches your Context closely enough in the last 30 days. Lower the match level above, or watch more contacts.' },
 };
 const v3 = { task: null, data: null, open: {}, building: false, writing: false };
 function showV3() {
@@ -491,6 +491,7 @@ async function openV3Task(task) {
   $('#v3-sub').textContent = '';
   $('#v3-notice').innerHTML = '';
   $('#v3-list').innerHTML = '<div class="tl-empty">Loading…</div>';
+  showV3Level(task);
   window.scrollTo(0, 0);
   try {
     const d = await api('/v3/today?source=' + task);
@@ -508,10 +509,11 @@ async function buildV3List() {
   $('#v3-bulk').hidden = true;
   setV3Step(1);
   $('#v3-sub').textContent = '';
-  $('#v3-list').innerHTML = `<div class="v3-thinking"><span class="spinner"></span><div><strong>Going through everything we know…</strong><div class="muted small">Activity from watched contacts, profile viewers and new connections – and picking the people most worth your time. This takes up to a minute.</div></div></div>`;
+  $('#v3-notice').innerHTML = '';
+  $('#v3-list').innerHTML = `<div class="v3-thinking"><span class="spinner"></span><div><strong>Going through everything we know…</strong><div class="muted small">First the AI judges new activity and profile viewers against your Context, then it picks the people most worth your time. This takes up to a minute.</div></div></div>`;
   try {
     const d = await api('/v3/today/build', { body: { source: task } });
-    if (v3.task === task) { v3.data = d; renderV3(); }
+    if (v3.task === task) { v3.data = d; renderV3(); $('#v3-notice').innerHTML = scoringNotice(d.scoring); }
   } catch (err) {
     if (v3.task === task) {
       $('#v3-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}${/AI provider|Settings/.test(err.message) ? (state.me.role === 'admin' ? ' <a href="#" data-v3-go="settings">Open Settings</a>' : ' Ask an admin to connect the AI.') : ''}</div>`;
@@ -651,6 +653,59 @@ async function writeAllV3() {
 }
 $$('[data-v3-home]').forEach((b) => b.addEventListener('click', () => v3Home()));
 $$('[data-v3-task]').forEach((b) => b.addEventListener('click', () => openV3Task(b.dataset.v3Task)));
+/** What the AI judged before the list was built – and what's still waiting. */
+function scoringNotice(s) {
+  if (!s) return '';
+  const parts = [];
+  const a = s.activities;
+  const v = s.viewers;
+  if (a?.scored) parts.push(`${a.scored} new ${a.scored === 1 ? 'activity' : 'activities'}`);
+  if (v?.scored) parts.push(`${v.scored} new profile ${v.scored === 1 ? 'viewer' : 'viewers'}`);
+  const waiting = (a?.remaining || 0) + (v?.remaining || 0);
+  const err = a?.error || v?.error;
+  if (!parts.length && !waiting && !err) return '';
+  return [
+    parts.length ? `The AI judged ${parts.join(' and ')} against your Context.` : '',
+    waiting ? ` <strong>${waiting} still waiting</strong> – make a new list again to include them.` : '',
+    err ? ` <span class="chip warn">Couldn't judge everything</span> ${esc(err)}` : '',
+  ].join('');
+}
+
+// ---------------- Match level for activity (admins) ----------------
+const LEVEL_TEXT = (l) => (l <= 1
+  ? 'Everything watched contacts do is included, also activity the AI hasn\'t judged or found unrelated.'
+  : l >= 9
+    ? `Only activity with a very clear link to your Context (AI score ${(l - 1) * 10}+).`
+    : `Activity the AI scored ${(l - 1) * 10} or higher (out of 100) against your Context.${l <= 3 ? ' Loose links count too.' : ''}`);
+async function showV3Level(task) {
+  const box = $('#v3-level');
+  box.hidden = !(state.me.role === 'admin' && (task === 'activity' || task === 'all'));
+  if (box.hidden) return;
+  try {
+    const { level } = await api('/v3/activity-level');
+    setLevelUi(level);
+    v3.level = level;
+  } catch { box.hidden = true; }
+}
+function setLevelUi(level) {
+  $('#v3-level-range').value = level;
+  $('#v3-level-value').textContent = `${level} / 10`;
+  $('#v3-level-desc').textContent = LEVEL_TEXT(level);
+}
+$('#v3-level-range').addEventListener('input', (e) => setLevelUi(Number(e.target.value)));
+$('#v3-level-range').addEventListener('change', async (e) => {
+  const level = Number(e.target.value);
+  try {
+    await api('/v2/prospects/activity-level', { method: 'PUT', body: { level } });
+    const changed = level !== v3.level;
+    v3.level = level;
+    if (changed && !v3.building) {
+      $('#v3-notice').innerHTML = `Match level set to ${level}. <button class="small primary" id="v3-level-rebuild">Make a new list with it</button>`;
+      $('#v3-level-rebuild').addEventListener('click', () => buildV3List());
+    }
+  } catch (err) { toast(err.message, true); setLevelUi(v3.level || 6); }
+});
+
 $('#v3-refresh').addEventListener('click', () => {
   if (v3.data && v3.data.items.some((i) => i.draft) && !confirm('Make a new list? Unsent drafts stay saved on each person.')) return;
   buildV3List();

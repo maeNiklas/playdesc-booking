@@ -157,3 +157,23 @@ test('the daily run covers every active customer', async () => {
     for (const v of Object.values(body.customers)) assert.equal(v.error, undefined);
   } finally { server.close(); }
 });
+
+test('making a new list first judges all new activity against the Context', async () => {
+  const { server, call, login, getCtx } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const { db } = await getCtx(1);
+    await db.run("INSERT INTO watched_contacts (profile_url, name, headline) VALUES ('https://www.linkedin.com/in/kim', 'Kim Berg', 'CEO')");
+    for (let i = 0; i < 40; i++) {
+      await db.run(`INSERT INTO linkedin_activities (activity_key, type, source, actor_name, actor_profile_url, text, occurred_at)
+        VALUES ($1, 'post', 'watch', 'Kim Berg', 'https://www.linkedin.com/in/kim', $2, now())`, [`kim${i}`, `Post number ${i} about scaling sales`]);
+    }
+    await call('/api/v2/context', { cookie: niklas, body: { name: 'Offer', content: 'We help companies scale sales.' } });
+    const r = await call('/api/v3/today/build', { cookie: niklas, body: { source: 'activity' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.scoring.activities.scored, 40);
+    assert.equal(r.body.scoring.activities.remaining, 0);
+    assert.deepEqual(r.body.items.map((i) => i.name), ['Kim Berg']);
+    assert.equal((await call('/api/v3/activity-level', { cookie: niklas })).body.level, 6);
+  } finally { server.close(); }
+});

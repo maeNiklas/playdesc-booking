@@ -124,7 +124,8 @@ function makeContextFactory(config) {
     const ai = createAiService({ db, secret: config.sessionSecret, mock: config.mock, sharedConfig });
     const prospects = createProspectsService({ db, linkup, ai, listAccounts: () => connections.linkedinAccounts() });
     const viewers = createViewersService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
-    const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
+    const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts(),
+      activityMinScore: () => prospects.activityMinScore() });
     return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today };
   }
 

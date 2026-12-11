@@ -114,6 +114,15 @@
           <li data-step="2"><span>2</span>Write messages</li>
           <li data-step="3"><span>3</span>Edit &amp; send</li>
         </ol>
+        <div id="v3-level" class="v3-level" hidden>
+          <div class="v3-level-head">
+            <label for="v3-level-range">How closely must the activity match your Context?</label>
+            <strong id="v3-level-value"></strong>
+          </div>
+          <input type="range" id="v3-level-range" min="1" max="10" step="1">
+          <div class="v3-level-ends"><span>1 · All activity counts</span><span>10 · Only very clear matches</span></div>
+          <p class="muted small" id="v3-level-desc"></p>
+        </div>
         <div id="v3-notice" class="notice"></div>
         <div id="v3-bulk" class="v3-bulk" hidden>
           <button id="v3-write-all" class="primary">Write messages</button>

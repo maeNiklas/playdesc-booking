@@ -109,3 +109,22 @@ test('the message uses the context, the profile, the signals and the conversatio
   assert.equal(calls.filter((c) => c[0] === 'profile').length, 1);
   assert.match(prompts.at(-1).system, /do not mention profile views/);
 });
+
+test('the match level decides which activity counts', async () => {
+  const { db } = await setup();
+  let min = 40;
+  const svc = createTodayService({ db, linkup: {}, ai: {}, contextText: async () => '', listAccounts: async () => accounts, activityMinScore: async () => min, log: () => {} });
+  await db.run("INSERT INTO watched_contacts (profile_url, name, headline) VALUES ($1, 'Pia Lind', 'Designer')", [URL('pia')]);
+  const weak = await db.get(`INSERT INTO linkedin_activities (activity_key, type, source, actor_name, actor_profile_url, text, occurred_at)
+    VALUES ('p1', 'post', 'watch', 'Pia Lind', $1, 'Lovely weather', now()) RETURNING id`, [URL('pia')]);
+  await db.run("INSERT INTO activity_scores (activity_id, score, reason, angle) VALUES ($1, 20, 'Small talk', '')", [weak.id]);
+  await db.run("INSERT INTO watched_contacts (profile_url, name, headline) VALUES ($1, 'Sam Ny', 'CFO')", [URL('sam')]);
+  await db.run(`INSERT INTO linkedin_activities (activity_key, type, source, actor_name, actor_profile_url, text, occurred_at)
+    VALUES ('s1', 'post', 'watch', 'Sam Ny', $1, 'Not judged yet', now())`, [URL('sam')]);
+  const names = async () => (await svc.collect('activity')).map((x) => x.name).sort();
+  assert.deepEqual(await names(), ['Karin Ström']);
+  min = 90; // level 10
+  assert.deepEqual(await names(), []);
+  min = null; // level 1: all activity counts, also unjudged
+  assert.deepEqual(await names(), ['Karin Ström', 'Pia Lind', 'Sam Ny']);
+});

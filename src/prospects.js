@@ -284,6 +284,37 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
   async function scoreActivities({ batch = ACTIVITY_BATCH } = {}) {
     const acts = await pendingActivities(batch);
     if (!acts.length) return { scored: 0, remaining: 0 };
+    const r = await scoreActivityBatch(acts);
+    return { ...r, remaining: await pendingActivityCount() };
+  }
+
+  /**
+   * Scores every unjudged activity that fits in the time budget, a few AI requests at a time.
+   * A new round only starts while there's time for it; requests already running are not cut off.
+   */
+  async function scoreAllActivities({ timeBudgetMs = 30000, concurrency = 3, roundMs = 15000, batch = ACTIVITY_BATCH } = {}) {
+    const started = Date.now();
+    let scored = 0;
+    const errors = [];
+    let provider = null;
+    while (timeBudgetMs - (Date.now() - started) >= roundMs) {
+      const acts = await pendingActivities(batch * concurrency);
+      if (!acts.length) break;
+      const chunks = [];
+      for (let i = 0; i < acts.length; i += batch) chunks.push(acts.slice(i, i + batch));
+      const results = await Promise.allSettled(chunks.map((c) => scoreActivityBatch(c)));
+      let progress = 0;
+      for (const r of results) {
+        if (r.status === 'fulfilled') { progress += r.value.scored; provider = r.value.provider; } else errors.push(r.reason?.message || String(r.reason));
+      }
+      scored += progress;
+      if (!progress) break; // every request failed – don't spin
+    }
+    if (errors.length && !scored && errors.some((e) => /AI provider|Settings/.test(e))) throw httpError(400, errors[0]);
+    return { scored, remaining: await pendingActivityCount(), errors, provider };
+  }
+
+  async function scoreActivityBatch(acts) {
     const context = await contextText();
     const cfg = await ai.config();
     const system = [
@@ -323,7 +354,7 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
       [a.id, score, String(x?.reason || '').slice(0, 1000), String(x?.angle || '').slice(0, 1000), r.provider, r.model, ctxHash]);
       scored++;
     }
-    return { scored, remaining: await pendingActivityCount(), provider: r.provider };
+    return { scored, provider: r.provider };
   }
 
   async function personAccounts(profileUrl) {
@@ -335,6 +366,8 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
   /** Watched contacts with relevant recent activity, grouped per person, best first. */
   /** Match level 1-10 (how closely an activity must match the Context). 1 = all activity counts. */
   const levelToMinScore = (level) => (level <= 1 ? null : (level - 1) * 10);
+  /** The lowest activity score that counts at the current match level (null = all activity counts). */
+  const activityMinScore = async () => levelToMinScore(await getActivityLevel());
   async function getActivityLevel() {
     const v = Number((await db.get("SELECT value FROM settings WHERE key = 'activity_match_level'"))?.value);
     return Number.isInteger(v) && v >= 1 && v <= 10 ? v : 6;
@@ -523,7 +556,8 @@ function createProspectsService({ db, linkup, ai, listAccounts, log = console.lo
   }
 
   return { listDocs, saveDoc, setDocEnabled, deleteDoc, contextText, scoreCompany, scorePending, list, generate, send, discard,
-    scoreActivities, activityList, dismissActivity, getActivityLevel, setActivityLevel, generateForActivity, pendingActivityCount };
+    scoreActivities, scoreAllActivities, activityList, dismissActivity, getActivityLevel, setActivityLevel, activityMinScore,
+    generateForActivity, pendingActivityCount };
 }
 
 module.exports = { createProspectsService, fitInviteNote, personKey, languageInstruction, SCORE_SCHEMA, TEXT_SCHEMA, INVITE_NOTE_MAX, MESSAGE_MAX };

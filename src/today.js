@@ -54,7 +54,7 @@ function activityWhat(a) {
   }
 }
 
-function createTodayService({ db, linkup, ai, contextText, listAccounts, log = console.log }) {
+function createTodayService({ db, linkup, ai, contextText, listAccounts, activityMinScore = async () => 40, log = console.log }) {
   // ---------- Candidates ----------
   async function collect(source) {
     const people = new Map();
@@ -69,11 +69,15 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, log = c
     const want = (s) => source === 'all' || source === s;
 
     if (want('activity')) {
+      // The match level (1–10, set by the user) decides how closely an activity must match the Context.
+      // At the lowest level every activity of a watched contact counts, judged or not.
+      const minScore = await activityMinScore();
       const rows = await db.all(`SELECT a.*, w.name AS w_name, w.headline AS w_headline, w.picture AS w_picture, s.score, s.reason, s.angle
-        FROM activity_scores s JOIN linkedin_activities a ON a.id = s.activity_id
-        JOIN watched_contacts w ON w.profile_url = a.actor_profile_url
-        WHERE NOT s.dismissed AND s.score >= 40 AND COALESCE(a.occurred_at, a.detected_at) > now() - interval '30 days'
-        ORDER BY s.score DESC LIMIT 300`);
+        FROM linkedin_activities a JOIN watched_contacts w ON w.profile_url = a.actor_profile_url
+        LEFT JOIN activity_scores s ON s.activity_id = a.id
+        WHERE s.dismissed IS NOT TRUE AND ($1::int IS NULL OR s.score >= $1::int)
+          AND COALESCE(a.occurred_at, a.detected_at) > now() - interval '30 days'
+        ORDER BY s.score DESC NULLS LAST, COALESCE(a.occurred_at, a.detected_at) DESC LIMIT 300`, [minScore]);
       for (const a of rows) {
         const p = person(a.actor_profile_url, { name: a.w_name || a.actor_name, headline: a.w_headline || a.actor_headline, picture: a.w_picture || a.actor_picture });
         if (!p || p.signals.filter((x) => x.type === 'activity').length >= 3) continue;

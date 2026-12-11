@@ -72,7 +72,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       r.watched = await ctx.activities.scanWatched({ maxContacts: 8, timeBudgetMs: Math.min(30000, Math.max(1000, left() * 0.6)) });
     } catch (err) { r.activitiesError = err.message; }
     // Judge new activities of watched contacts against the Context.
-    try { r.activityScores = await ctx.prospects.scoreActivities(); } catch (err) { r.activityScoresError = err.message; }
+    try { r.activityScores = await ctx.prospects.scoreAllActivities({ timeBudgetMs: Math.max(0, left() - 4000), concurrency: 2 }); } catch (err) { r.activityScoresError = err.message; }
     try {
       r.viewers = await ctx.viewers.syncAll();
       r.viewerScores = await ctx.viewers.scorePending();
@@ -530,10 +530,44 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ ...(data || { list: null, items: [] }), accounts });
   }));
   app.post('/api/v3/today/build', wrap(async (req, res) => {
-    const { today, connections } = await getCtx(req.tenantId);
-    const data = await today.build({ source: String((req.body || {}).source || 'all'), user: req.user });
-    res.json({ ...data, accounts: await connections.linkedinAccounts().catch(() => []) });
+    const { today, connections, prospects, viewers } = await getCtx(req.tenantId);
+    const source = String((req.body || {}).source || 'all');
+    // First judge everything new against the Context, so the list is built on up-to-date scores.
+    const scoring = await scoreBeforeBuild({ source, prospects, viewers, timeBudgetMs: 30000 });
+    const data = await today.build({ source, user: req.user });
+    res.json({ ...data, scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
   }));
+  app.get('/api/v3/activity-level', wrap(async (req, res) => {
+    const { prospects } = await getCtx(req.tenantId);
+    res.json({ level: await prospects.getActivityLevel() });
+  }));
+
+  /** Scores new activities (and profile viewers) within a time budget; never longer than the budget plus a little. */
+  async function scoreBeforeBuild({ source, prospects, viewers, timeBudgetMs }) {
+    const deadline = Date.now() + timeBudgetMs;
+    const out = { activities: null, viewers: null };
+    const jobs = [];
+    if (source === 'all' || source === 'activity') {
+      jobs.push(prospects.scoreAllActivities({ timeBudgetMs })
+        .then((r) => { out.activities = { scored: r.scored, remaining: r.remaining, error: r.errors[0] || null }; })
+        .catch((err) => { if (err.status === 400) throw err; out.activities = { error: err.message }; }));
+    }
+    if (source === 'all' || source === 'viewers') {
+      jobs.push((async () => {
+        let scored = 0; let remaining = 0;
+        while (deadline - Date.now() > 15000) {
+          const r = await viewers.scorePending();
+          scored += r.scored; remaining = r.remaining;
+          if (!r.scored) break;
+        }
+        out.viewers = { scored, remaining };
+      })().catch((err) => { if (err.status === 400) throw err; out.viewers = { error: err.message }; }));
+    }
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, timeBudgetMs + 3000); });
+    try { await Promise.race([Promise.all(jobs), late]); } finally { clearTimeout(timer); }
+    return out;
+  }
   app.post('/api/v3/today/items/:id/generate', wrap(async (req, res) => {
     const { today } = await getCtx(req.tenantId);
     res.json(await today.generate({ itemId: toId(req.params.id), senderAccountId: (req.body || {}).senderAccountId || null, user: req.user }));
