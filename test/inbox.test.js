@@ -113,3 +113,42 @@ test('a reply is matched by name and account when LinkedIn gives another profile
     server.close();
   }
 });
+
+test('cool down recognises a person whatever form their address has, and people from the older outreach flow', async () => {
+  const { server, getCtx } = await startServer();
+  try {
+    const ctx = await getCtx(1);
+    const { db } = ctx;
+    // Written to from Profile viewers with the ID-based address, from Activity with a raw address with parameters.
+    await db.run(`INSERT INTO prospect_messages (person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status, sent_at)
+      VALUES ('https://www.linkedin.com/in/ACoAAAbc', 'Eva Lund', 'https://www.linkedin.com/in/ACoAAAbc', 'mock-account', 'Niklas', 'invite', 'Hi', 'sent', now() - interval '1 day'),
+             ('https://www.linkedin.com/in/frida-n/?minipro=1', 'Frida Nyström', 'https://www.linkedin.com/in/frida-n/?minipro=1', 'mock-account', 'Niklas', 'invite', 'Hi', 'sent', now() - interval '1 day')`);
+    // The older flow: an invitation waiting to be accepted.
+    const c = await db.get(`INSERT INTO contacts (first_name, last_name, linkedin_url) VALUES ('Gustav', 'Ek', 'https://www.linkedin.com/in/gustav-ek') RETURNING id`);
+    await db.run(`INSERT INTO outreach (contact_id, message_text, status, invite_sent_at) VALUES ($1, 'Hello', 'waiting_for_accept', now() - interval '2 days')`, [c.id]);
+    const out = await ctx.inbox.excludedKeys([
+      { key: 'https://www.linkedin.com/in/eva-lund', name: 'Eva Lund' }, // same person, vanity address
+      { key: 'https://www.linkedin.com/in/frida-n', name: 'Frida N.' },
+      { key: 'https://www.linkedin.com/in/gustav-ek', name: 'Gustav Ek' },
+      { key: 'https://www.linkedin.com/in/hanna', name: 'Hanna Berg' },
+      { key: 'https://www.linkedin.com/in/eva2', name: 'Eva' }, // a first name alone never matches
+    ]);
+    assert.deepEqual([...out].sort(), ['https://www.linkedin.com/in/eva-lund', 'https://www.linkedin.com/in/frida-n', 'https://www.linkedin.com/in/gustav-ek']);
+    const cd = await ctx.inbox.cooldownList();
+    assert.deepEqual(cd.waiting.map((p) => p.name).sort(), ['Eva Lund', 'Frida Nyström', 'Gustav Ek']);
+    await ctx.inbox.release('https://www.linkedin.com/in/gustav-ek');
+    assert.equal((await ctx.inbox.cooldownList()).waiting.length, 2);
+
+    // A list made earlier drops people who went into cool down afterwards (written to from another page).
+    const list = await db.get(`INSERT INTO today_lists (source, candidate_count, provider) VALUES ('all', 2, 'mock') RETURNING id`);
+    {
+      await db.run(`INSERT INTO today_items (list_id, rank, person_key, name, headline, picture, company, profile_url, priority, why, approach, signals)
+        VALUES ($1, 1, 'https://www.linkedin.com/in/eva-lund', 'Eva Lund', '', '', '', 'https://www.linkedin.com/in/eva-lund', 80, 'x', '', '[]'),
+               ($1, 2, 'https://www.linkedin.com/in/hanna', 'Hanna Berg', '', '', '', 'https://www.linkedin.com/in/hanna', 70, 'y', '', '[]')`, [list.id]);
+      const got = await ctx.today.get(list.id);
+      assert.deepEqual(got.items.map((i) => i.name), ['Hanna Berg']);
+    }
+  } finally {
+    server.close();
+  }
+});

@@ -43,13 +43,29 @@ function createInboxService({ db, linkup, listAccounts, prospects, log = console
   // ---------- Who has been contacted ----------
   /** The latest outreach (sent, being sent or scheduled) per person. */
   async function contacted() {
-    return db.all(`SELECT DISTINCT ON (person_key) id, person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status,
+    const rows = await db.all(`SELECT DISTINCT ON (person_key) id, person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status,
         sent_at, scheduled_for, COALESCE(sent_at, scheduled_for, created_at) AS at,
         (SELECT MIN(COALESCE(p2.sent_at, p2.created_at)) FROM prospect_messages p2 WHERE p2.person_key = prospect_messages.person_key
           AND p2.status IN ('sent', 'sending', 'scheduled')) AS first_at,
         (SELECT COUNT(*)::int FROM prospect_messages p3 WHERE p3.person_key = prospect_messages.person_key AND p3.status IN ('sent', 'sending', 'scheduled')) AS touches
       FROM prospect_messages WHERE status IN ('sent', 'sending', 'scheduled')
       ORDER BY person_key, COALESCE(sent_at, scheduled_for, created_at) DESC, id DESC`);
+    // The older outreach flow (contacts + outreach): invitations and messages sent from there count too.
+    const old = await db.all(`SELECT DISTINCT ON (c.id) o.id, c.linkedin_url AS profile_url, TRIM(c.first_name || ' ' || c.last_name) AS person_name,
+        CASE WHEN o.status = 'waiting_for_accept' OR (o.invite_sent_at IS NOT NULL AND o.sent_at IS NULL) THEN 'invite' ELSE 'message' END AS mode,
+        COALESCE(NULLIF(o.message_text, ''), o.invite_note) AS text, o.status, o.sent_at, NULL::timestamptz AS scheduled_for,
+        COALESCE(o.sent_at, o.invite_sent_at, o.created_at) AS at, COALESCE(o.invite_sent_at, o.sent_at, o.created_at) AS first_at
+      FROM outreach o JOIN contacts c ON c.id = o.contact_id
+      WHERE o.status IN ('sent', 'waiting_for_accept', 'sending') AND c.linkedin_url IS NOT NULL
+      ORDER BY c.id, COALESCE(o.sent_at, o.invite_sent_at, o.created_at) DESC`).catch(() => []);
+    const seen = new Set(rows.map((r) => keyOf(r.profile_url) || r.person_key));
+    for (const o of old) {
+      const k = keyOf(o.profile_url);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      rows.push({ ...o, person_key: k, sender_account_id: null, sender_account_name: 'main account', touches: 1, legacy: true });
+    }
+    return rows;
   }
 
   /** Finds the contacted person a LinkedIn conversation or connection belongs to: by profile URL, else by name + account. */
@@ -59,9 +75,10 @@ function createInboxService({ db, linkup, listAccounts, prospects, log = console
     for (const r of rows) {
       for (const k of [keyOf(r.profile_url), r.person_key]) if (k) byUrl.set(k, r);
       const n = nameKey(r.person_name);
-      if (n) byName.set(`${r.sender_account_id}|${n}`, r);
+      if (n) byName.set(`${r.sender_account_id || '*'}|${n}`, r);
     }
-    return ({ url, name, accountId }) => byUrl.get(keyOf(url)) || (name && accountId ? byName.get(`${accountId}|${nameKey(name)}`) : null) || null;
+    return ({ url, name, accountId }) => byUrl.get(keyOf(url))
+      || (name && accountId ? byName.get(`${accountId}|${nameKey(name)}`) || byName.get(`*|${nameKey(name)}`) : null) || null;
   }
 
   /**
@@ -97,10 +114,28 @@ function createInboxService({ db, linkup, listAccounts, prospects, log = console
     });
   }
 
-  /** Person keys that must stay out of the lists: in cool down, or in a conversation in the inbox. */
-  async function excludedKeys(keys) {
-    if (!keys || !keys.length) return new Set();
-    return new Set((await statuses({ keys })).filter((s) => s.status === 'waiting' || s.status === 'replied').map((s) => s.person_key));
+  /**
+   * Of the given people ({ key, name, urls? } or plain keys) – the keys of those that must stay out of the lists: in cool down
+   * or in a conversation in the inbox. Matched by profile address (in any form: vanity, ID-based, with or without parameters)
+   * or, since one person can have several addresses, by full name.
+   */
+  async function excludedKeys(people) {
+    if (!people || !people.length) return new Set();
+    const blocked = (await statuses()).filter((s) => s.status === 'waiting' || s.status === 'replied');
+    const byUrl = new Set();
+    const byName = new Set();
+    for (const s of blocked) {
+      for (const u of [s.person_key, s.profile_url]) { const k = keyOf(u); if (k) byUrl.add(k); if (u) byUrl.add(String(u).trim().toLowerCase()); }
+      const n = nameKey(s.person_name);
+      if (n && n.includes(' ')) byName.add(n); // full names only – a first name alone is too common
+    }
+    const out = new Set();
+    for (const p of people) {
+      const c = typeof p === 'string' ? { key: p } : p;
+      const urls = [c.key, c.profile_url, ...(c.urls || [])].filter(Boolean);
+      if (urls.some((u) => byUrl.has(keyOf(u)) || byUrl.has(String(u).trim().toLowerCase())) || byName.has(nameKey(c.name))) out.add(c.key);
+    }
+    return out;
   }
 
   /** The Cool down page: who we are waiting for, and who recently left (connected / replied / released). */
@@ -122,8 +157,7 @@ function createInboxService({ db, linkup, listAccounts, prospects, log = console
   async function release(personKey) {
     const key = String(personKey || '').trim();
     if (!key) throw httpError(400, 'Who should be taken out of cool down?');
-    const found = await db.get("SELECT 1 FROM prospect_messages WHERE person_key = $1 AND status IN ('sent', 'sending', 'scheduled') LIMIT 1", [key]);
-    if (!found) throw httpError(404, 'The person is not in cool down.');
+    if (!(await contacted()).some((r) => r.person_key === key)) throw httpError(404, 'The person is not in cool down.');
     await db.run(`INSERT INTO cooldown_released (person_key, released_at) VALUES ($1, now())
       ON CONFLICT (person_key) DO UPDATE SET released_at = now()`, [key]);
   }

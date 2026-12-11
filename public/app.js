@@ -1051,7 +1051,10 @@ function renderV3() {
     return;
   }
   const accounts = d.accounts || [];
-  $('#v3-list').innerHTML = items.map((it) => v3Card(it, accounts)).join('');
+  const open = items.filter((i) => !i.sent);
+  const done = items.filter((i) => i.sent);
+  $('#v3-list').innerHTML = open.map((it) => v3Card(it, accounts)).join('')
+    + (done.length ? `<h3 class="v3-sent-head">Moved to Cool down (${done.length}) <a href="#" data-v3-go="cooldown" class="small">See everyone in cool down</a></h3>${done.map((it) => v3Card(it, accounts)).join('')}` : '');
   bindV3Events();
 }
 const V3_SIGNAL_ICON = { activity: '💬', viewer: '👀', company: '⚡', new_contact: '🤝' };

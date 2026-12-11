@@ -670,3 +670,6 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
   .cd-row { flex-wrap: wrap; }
   .cd-actions { width: 100%; }
 }
+.v3-sent-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 22px 0 10px; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
+.v3-sent-head a { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.v3-card.is-sent .v3-why, .v3-card.is-sent .v3-signals, .v3-card.is-sent .v3-research, .v3-card.is-sent .pr-score, .v3-card.is-sent .v3-rank { display: none; }

@@ -80,18 +80,19 @@ function activityWhat(a) {
 
 function createTodayService({ db, linkup, ai, contextText, listAccounts, activityMinScore = async () => 40, noteMax = async () => INVITE_NOTE_MAX, excludedKeys = null, log = console.log }) {
   /** People in cool down (contacted, waiting for an answer) or in a conversation in the inbox. */
-  async function cooledDown(keys) {
-    if (excludedKeys) return [...(await excludedKeys(keys))].map((k) => ({ k }));
-    return db.all(`SELECT DISTINCT person_key AS k FROM prospect_messages WHERE status IN ('sent', 'sending', 'scheduled') AND person_key = ANY($1::text[])`, [keys]);
+  async function cooledDown(people) {
+    if (excludedKeys) return [...(await excludedKeys(people))].map((k) => ({ k }));
+    return db.all(`SELECT DISTINCT person_key AS k FROM prospect_messages WHERE status IN ('sent', 'sending', 'scheduled') AND person_key = ANY($1::text[])`, [people.map((p) => p.key)]);
   }
   // ---------- Candidates ----------
   async function collect(source) {
     const people = new Map();
-    const person = (url, base) => {
+    const person = (url, base, aliases = []) => {
       const key = keyOf(url);
       if (!key) return null;
-      if (!people.has(key)) people.set(key, { key, profile_url: key, name: '', headline: '', picture: '', company: '', signals: [] });
+      if (!people.has(key)) people.set(key, { key, profile_url: key, name: '', headline: '', picture: '', company: '', signals: [], urls: [] });
       const p = people.get(key);
+      for (const a of [url, ...aliases]) if (a && !p.urls.includes(a)) p.urls.push(a);
       for (const f of ['name', 'headline', 'picture', 'company']) if (!p[f] && base[f]) p[f] = base[f];
       return p;
     };
@@ -118,7 +119,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       const rows = await db.all(`SELECT * FROM profile_viewers WHERE NOT dismissed AND score >= 40 AND last_seen_at > now() - interval '30 days'
         ORDER BY score DESC LIMIT 200`);
       for (const v of rows) {
-        const p = person(v.public_url || v.viewer_url, { name: v.name, headline: v.headline, picture: v.picture, company: v.current_company });
+        const p = person(v.public_url || v.viewer_url, { name: v.name, headline: v.headline, picture: v.picture, company: v.current_company }, [v.viewer_url]);
         if (!p) continue;
         p.signals.push({ type: 'viewer', score: v.score, at: v.first_seen_at, title: `Viewed ${v.account_name || 'your'}'s profile`, viewed_account_id: v.account_id,
           text: [v.current_title, v.current_company].filter(Boolean).join(' at '), reason: v.reason, angle: v.angle });
@@ -136,7 +137,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     // Leave out people in cool down (written to, no answer yet), in a conversation in the inbox, or dismissed from this list.
     const keys = [...people.keys()];
     if (keys.length) {
-      const recent = await cooledDown(keys);
+      const recent = await cooledDown([...people.values()]);
       const dismissed = await db.all('SELECT person_key AS k FROM today_dismissed WHERE until > now() AND person_key = ANY($1::text[])', [keys]);
       for (const r of [...recent, ...dismissed]) people.delete(r.k);
     }
@@ -247,7 +248,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     const keys = [...people.keys()];
     if (keys.length) {
       const known = await db.all('SELECT DISTINCT profile_url AS k FROM linkedin_connections WHERE profile_url = ANY($1::text[])', [keys]);
-      const recent = await cooledDown(keys);
+      const recent = await cooledDown([...people.values()]);
       const dismissed = await db.all('SELECT person_key AS k FROM today_dismissed WHERE until > now() AND person_key = ANY($1::text[])', [keys]);
       for (const r of [...known, ...recent, ...dismissed]) people.delete(r.k);
     }
@@ -337,9 +338,13 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     if (!list) throw httpError(404, 'The list does not exist.');
     const items = await db.all('SELECT * FROM today_items WHERE list_id = $1 AND NOT dismissed ORDER BY rank', [listId]);
     const connected = await connectedAccounts(items.map((i) => i.person_key));
+    // People who went into cool down after the list was made (written to from another list or page) leave the list.
+    const cooled = excludedKeys ? await excludedKeys(items.map((i) => ({ key: i.person_key, name: i.name, profile_url: i.profile_url }))) : new Set();
     const out = [];
     for (const it of items) {
       const msgs = await db.all('SELECT * FROM prospect_messages WHERE lookup_id IS NULL AND person_key = $1 ORDER BY id DESC', [it.person_key]);
+      const sentHere = msgs.find((m) => m.status === 'scheduled' || m.status === 'sending' || (m.status === 'sent' && new Date(m.sent_at) >= new Date(list.created_at)));
+      if (cooled.has(it.person_key) && !sentHere) continue;
       const research = await db.get('SELECT * FROM person_research WHERE person_key = $1 ORDER BY id DESC LIMIT 1', [it.person_key]);
       out.push({
         id: it.id, rank: it.rank, key: it.person_key, name: it.name, headline: it.headline, picture: it.picture, company: it.company,
@@ -347,7 +352,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         signals: typeof it.signals === 'string' ? JSON.parse(it.signals) : it.signals || [],
         accounts: connected[it.person_key] || [],
         draft: msgs.find((m) => m.status === 'draft') || null,
-        sent: msgs.find((m) => m.status === 'scheduled' || (m.status === 'sent' && new Date(m.sent_at) >= new Date(list.created_at))) || null,
+        sent: sentHere || null,
         research: research ? publicResearch(research) : null,
       });
     }
