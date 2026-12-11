@@ -132,13 +132,17 @@ function makeContextFactory(config) {
         }
       } catch (err) { console.error(`Could not pin LinkedIn accounts for ${t.name}:`, err.message); }
     }
-    if (t.id === 1 && !t.linkup_api_key && config.accountId && !config.mock && Array.isArray(t.account_ids) && !t.account_ids.length) {
+    if (t.id === 1 && !config.mock && !t.main_account_id) console.log(`Mindwile build: account_ids=${JSON.stringify(t.account_ids)}`);
+    if (t.id === 1 && !config.mock && Array.isArray(t.account_ids) && !t.account_ids.length) {
       // Mindwile's own account from Vercel comes back if it is still connected and no other customer has it.
       try {
+        console.log(`Mindwile has no LinkedIn account (own key: ${!!t.linkup_api_key}, default set: ${!!config.accountId})`);
         const { items } = await keyClient(t, tenants).listAccounts();
         const owners = (await tenants.all()).filter((o) => Array.isArray(o.account_ids) && o.account_ids.length).map((o) => `${o.name}=${o.account_ids.join('+')}`);
         console.log(`Mindwile has no LinkedIn account. On key: ${(items || []).map((a) => `${a.account_id}(${a.platform || '?'})`).join(', ') || 'none'}; default ${config.accountId}; owned: ${owners.join('; ') || 'none'}`);
-        if ((items || []).some((a) => a.account_id === config.accountId)) t = await tenants.reclaimDefault(t, config.accountId);
+        const linkedin = (items || []).filter((a) => (a.platform || 'linkedin') === 'linkedin').map((a) => a.account_id);
+        const pick = linkedin.includes(config.accountId) ? config.accountId : linkedin.length === 1 ? linkedin[0] : null;
+        if (pick) t = await tenants.reclaimDefault(t, pick);
       } catch (err) { console.error('Reclaim default account:', err.message); }
     }
     const allowed = async () => tenants.allowedAccounts((await tenants.get(t.id)) || t);
