@@ -937,9 +937,10 @@ function showV3() {
   const admin = state.me.role === 'admin';
   $('.v3-name').textContent = state.me.name;
   $('.v3-first').textContent = state.me.name.split(' ')[0];
+  const [fn, ...rest] = state.me.name.split(' ');
+  $('.v3-avatar').outerHTML = avatar(fn, rest.join(' '), 'sm').replace('class="avatar ', 'class="v3-avatar avatar ');
   $('.v3-mock').hidden = !state.me.mock;
   $('.v3-password').hidden = !state.me.canChangePassword;
-  $('.v3-nav').hidden = !admin;
   $$('#v3-view .admin-only').forEach((el) => (el.hidden = !admin));
   showOnly('#v3-view');
   let page = null; let task = null;
@@ -969,11 +970,18 @@ const v3Placeholders = {};
 function restoreV3Pages() {
   for (const [id, ph] of Object.entries(v3Placeholders)) { ph.replaceWith($('#' + id)); delete v3Placeholders[id]; }
 }
-function setV3Nav(page) {
-  $$('[data-v3-page]').forEach((b) => b.classList.toggle('active', b.dataset.v3Page === page));
-  $('.v3-main').classList.toggle('wide', page !== 'home');
-  $('#v3-pages').hidden = page === 'home';
-  try { page === 'home' ? sessionStorage.removeItem('pd_v3page') : sessionStorage.setItem('pd_v3page', page); } catch { /* ignoreras */ }
+/** Highlights the sidebar item and the header for 'home', 'task-<source>' or a setup page. */
+function setV3Nav(key) {
+  const btn = $(`[data-v3-nav="${key}"]`) || $('[data-v3-nav="home"]');
+  $$('[data-v3-nav]').forEach((b) => b.classList.toggle('active', b === btn));
+  const sq = btn.querySelector('.sq');
+  $('#v3-crumb-sq').className = sq.className;
+  $('#v3-crumb-sq').textContent = sq.textContent;
+  $('#v3-crumb-label').textContent = btn.lastChild.textContent.trim();
+  const isPage = !!V3_PAGES[key];
+  $('.v3-main').classList.toggle('wide', isPage);
+  $('#v3-pages').hidden = !isPage;
+  try { isPage ? sessionStorage.setItem('pd_v3page', key) : sessionStorage.removeItem('pd_v3page'); } catch { /* ignoreras */ }
 }
 function showV3Page(page) {
   if (page === 'home' || !V3_PAGES[page] || state.me.role !== 'admin') return v3Home();
@@ -997,12 +1005,17 @@ function goPage(tab) {
   if (!$('#v3-view').hidden) return showV3Page(V3_PAGES[tab] ? tab : 'home');
   switchV2Tab(tab);
 }
-$$('[data-v3-page]').forEach((b) => b.addEventListener('click', () => (b.dataset.v3Page === 'home' ? v3Home() : showV3Page(b.dataset.v3Page))));
+$$('[data-v3-nav]').forEach((b) => b.addEventListener('click', () => {
+  const key = b.dataset.v3Nav;
+  if (key === 'home') return v3Home();
+  if (key.startsWith('task-')) return openV3Task(key.slice(5));
+  showV3Page(key);
+}));
 $('.v3-password').addEventListener('click', () => $('#change-password').click());
 async function openV3Task(task) {
   v3.task = task; v3.data = null;
   try { sessionStorage.setItem('pd_v3task', task); } catch { /* ignoreras */ }
-  setV3Nav('home');
+  setV3Nav('task-' + task);
   $('#v3-home').hidden = true; $('#v3-task').hidden = false;
   $('#v3-title').textContent = V3_TASKS[task].title;
   $('#v3-sub').textContent = '';

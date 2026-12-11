@@ -53,29 +53,33 @@
   </section>
 
   <!-- Version 3: task-based, self-contained (setup pages are moved in from V2 at runtime) -->
-  <div id="v3-view" class="v3" hidden>
-    <header class="v3-top">
-      <button class="v3-brand" data-v3-home title="Home"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"><span class="chip-brand">Version 3</span></button>
-      <div class="v3-top-right">
-        <span class="v3-name muted"></span>
+  <div id="v3-view" class="shell v3" hidden>
+    <aside class="sidebar">
+      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"><span class="chip-brand">Version 3</span></div>
+      <nav class="nav">
+        <div class="nav-section">Version 3</div>
+        <button data-v3-nav="home" class="active"><span class="sq c-ink">H</span>Home</button>
+        <button data-v3-nav="task-all"><span class="sq c-sky">★</span>Work on today</button>
+        <button data-v3-nav="task-viewers"><span class="sq c-purple">PV</span>Profile viewers</button>
+        <button data-v3-nav="task-activity"><span class="sq c-green">AC</span>Activity</button>
+        <div class="nav-section admin-only">Sources</div>
+        <button data-v3-nav="watched" class="admin-only"><span class="sq c-purple">W</span>Watched</button>
+        <button data-v3-nav="newcontacts" class="admin-only"><span class="sq c-green">NC</span>New Contacts</button>
+        <div class="nav-section admin-only">Configuration</div>
+        <button data-v3-nav="context" class="admin-only"><span class="sq c-indigo">CX</span>Context</button>
+        <button data-v3-nav="settings" class="admin-only"><span class="sq c-ink">ST</span>Settings</button>
+        <button data-v3-nav="linkedin" class="admin-only"><span class="sq c-blue">LI</span>LinkedIn Setup</button>
+        <button data-v3-nav="webhooks" class="admin-only"><span class="sq c-orange">WH</span>Webhooks</button>
+        <button data-v3-nav="users" class="admin-only"><span class="sq c-teal">U</span>Users</button>
+      </nav>
+      <div class="sidebar-foot">
         <span class="chip warn v3-mock" hidden title="Nothing is sent to LinkedIn">Test mode</span>
-        <button class="link small v3-password" hidden>Change password</button>
-        <button class="link small" data-switch-version>Switch version</button>
-        <button class="link small" data-logout>Log out</button>
+        <div class="me"><span class="avatar sm v3-avatar"></span><span class="v3-name"></span></div>
+        <div class="foot-links"><button class="link small v3-password" hidden>Change password</button><button class="link small" data-switch-version>Switch version</button><button class="link small" data-logout>Log out</button></div>
       </div>
-    </header>
-    <nav class="v3-nav" hidden>
-      <button data-v3-page="home" class="active">Tasks</button>
-      <span class="v3-nav-sep">Sources</span>
-      <button data-v3-page="watched">Watched contacts</button>
-      <button data-v3-page="newcontacts">New Contacts</button>
-      <span class="v3-nav-sep">Setup</span>
-      <button data-v3-page="context">Context</button>
-      <button data-v3-page="linkedin">LinkedIn Setup</button>
-      <button data-v3-page="settings">Settings</button>
-      <button data-v3-page="webhooks">Webhooks</button>
-      <button data-v3-page="users">Users</button>
-    </nav>
+    </aside>
+    <div class="main">
+      <header class="crumb"><span class="sq c-ink" id="v3-crumb-sq">H</span><span id="v3-crumb-label">Home</span></header>
     <main class="v3-main">
       <section id="v3-home">
         <h1 class="v3-hello">Hi <span class="v3-first"></span>, what do you want to do?</h1>
@@ -125,6 +129,7 @@
 
       <div id="v3-pages" class="page"></div>
     </main>
+    </div>
   </div>
 
   <!-- Version 2 (admins only) -->
