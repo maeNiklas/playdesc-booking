@@ -414,3 +414,21 @@ test('an empty Mindwile list gets its own default account back unless another cu
     assert.deepEqual(mw.account_ids, []);
   } finally { server.close(); }
 });
+
+test('making a profile-viewer list fetches new viewers from LinkedIn first and says why it is empty', async () => {
+  const { server, call, login } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const r = await call('/api/v3/today/build', { cookie: niklas, body: { source: 'viewers' } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const v = r.body.scoring.viewers;
+    assert.equal(v.fetched, 2); // the mock's two named viewers; "Someone at Acme" is anonymous
+    assert.equal(v.syncError, null);
+    assert.equal(v.stats.total, 2);
+    assert.equal(v.stats.anonymous, 1);
+    assert.ok(v.stats.lastSync);
+    // A second list within 30 minutes doesn't fetch again.
+    const again = (await call('/api/v3/today/build', { cookie: niklas, body: { source: 'viewers' } })).body.scoring.viewers;
+    assert.equal(again.fetched, 0);
+  } finally { server.close(); }
+});

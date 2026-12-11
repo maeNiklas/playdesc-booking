@@ -670,7 +670,8 @@ function renderV3() {
   $('#v3-write-all').textContent = `Write messages to ${todo.length === items.length ? 'all' : 'the remaining'} ${todo.length}`;
   $('#v3-write-all').disabled = v3.writing;
   if (!items.length) {
-    $('#v3-list').innerHTML = `<div class="tl-empty">${esc(state.me.role === 'admin' ? V3_TASKS[v3.task].empty : 'Nobody stands out right now. Try again later – new signals come in during the day.')}</div>`;
+    const why = v3.task === 'viewers' ? viewersEmptyText(v3.data?.scoring?.viewers) : null;
+    $('#v3-list').innerHTML = `<div class="tl-empty">${esc(why || (state.me.role === 'admin' ? V3_TASKS[v3.task].empty : 'Nobody stands out right now. Try again later – new signals come in during the day.'))}</div>`;
     return;
   }
   const accounts = d.accounts || [];
@@ -874,6 +875,20 @@ async function writeAllV3() {
 $$('[data-v3-home]').forEach((b) => b.addEventListener('click', () => v3Home()));
 $$('[data-v3-task]').forEach((b) => b.addEventListener('click', () => openV3Task(b.dataset.v3Task)));
 /** What the AI judged before the list was built – and what's still waiting. */
+/** Explains an empty profile-viewer list from what was fetched and judged. */
+function viewersEmptyText(v) {
+  const s = v?.stats;
+  if (!s) return null;
+  if (v.syncError) return `Couldn't fetch profile viewers from LinkedIn: ${v.syncError}`;
+  if (!s.total) {
+    return s.anonymous
+      ? `LinkedIn only shows anonymous viewers ("Someone at …") for the last 30 days – they can't be contacted. Viewers with names appear when people view your profile with their name visible.`
+      : 'LinkedIn shows no profile viewers for your account in the last 30 days. They appear here as soon as someone views your profile (a free LinkedIn account only shows the most recent few).';
+  }
+  if (s.scored < s.total) return `${s.total} profile viewers found, ${s.total - s.scored} not judged by the AI yet – make a new list again in a moment.`;
+  return `${s.total} profile ${s.total === 1 ? 'viewer' : 'viewers'} in the last 30 days, but none scored 40+ against your Context. Check that the Context describes who you sell to.`;
+}
+
 function scoringNotice(s) {
   if (!s) return '';
   const parts = [];

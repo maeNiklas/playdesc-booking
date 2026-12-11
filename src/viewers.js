@@ -231,7 +231,17 @@ function createViewersService({ db, linkup, ai, contextText, listAccounts, log =
     [v.id, profileUrl, v.name, profileUrl, sender.id, sender.name, mode, text, r.provider, r.model, user || '']);
   }
 
-  return { syncAll, syncAccount, enrichPending, scorePending, pendingCount, list, dismiss, generate };
+  /** Why a viewer list looks the way it does: what was fetched, judged and kept (last 30 days). */
+  async function stats() {
+    const r = await db.get(`SELECT COUNT(*)::int AS total, COUNT(scored_at)::int AS scored, COUNT(*) FILTER (WHERE score >= 40)::int AS relevant
+      FROM profile_viewers WHERE NOT dismissed AND last_seen_at > now() - interval '30 days'`);
+    const synced = await db.all("SELECT value FROM settings WHERE key LIKE 'viewers_synced:%'");
+    const runs = synced.map((s) => { try { return JSON.parse(s.value); } catch { return null; } }).filter(Boolean);
+    const lastSync = runs.map((x) => x.at).sort().pop() || null;
+    return { ...r, lastSync, anonymous: runs.reduce((n, x) => n + (x.anonymous || 0), 0) };
+  }
+
+  return { syncAll, syncAccount, enrichPending, scorePending, pendingCount, list, dismiss, generate, stats };
 }
 
 module.exports = { createViewersService, currentRole };

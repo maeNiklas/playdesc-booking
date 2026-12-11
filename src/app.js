@@ -648,12 +648,16 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     if (source === 'all' || source === 'viewers') {
       jobs.push((async () => {
         let scored = 0; let remaining = 0;
+        // Fetch new viewers from LinkedIn first (at most every 30 minutes per account).
+        const sync = await viewers.syncAll({ ifStale: true }).catch((err) => [{ error: err.message }]);
+        const fetched = sync.reduce((n, r) => n + (r.added || 0), 0);
+        const syncError = sync.find((r) => r.error)?.error || null;
         while (deadline - Date.now() > 15000) {
           const r = await viewers.scorePending();
           scored += r.scored; remaining = r.remaining;
           if (!r.scored) break;
         }
-        out.viewers = { scored, remaining };
+        out.viewers = { scored, remaining, fetched, syncError, stats: await viewers.stats().catch(() => null) };
       })().catch((err) => { if (err.status === 400) throw err; out.viewers = { error: err.message }; }));
     }
     let timer;
