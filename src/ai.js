@@ -9,6 +9,27 @@ const Anthropic = AnthropicModule.default || AnthropicModule;
 const CLAUDE_MODEL = 'claude-opus-5-5';
 const DEFAULT_OPENAI_MODEL = 'gpt-5';
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
+const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses';
+
+/** Text and cited web sources from an OpenAI Responses API result. */
+function parseOpenAIResponse(body) {
+  const texts = [];
+  const sources = [];
+  for (const item of body.output || []) {
+    if (item.type !== 'message') continue;
+    for (const c of item.content || []) {
+      if (c.type === 'refusal') throw new Error('ChatGPT declined the request.');
+      if (c.type !== 'output_text') continue;
+      texts.push(c.text || '');
+      for (const a of c.annotations || []) {
+        if (a.type === 'url_citation' && a.url && !sources.some((s) => s.url === a.url)) sources.push({ url: a.url, title: a.title || '' });
+      }
+    }
+  }
+  const text = texts.join('').trim();
+  if (!text) throw new Error('ChatGPT returned no answer.');
+  return { data: JSON.parse(text), sources };
+}
 
 function createSecretBox(secret) {
   const key = crypto.createHash('sha256').update(`${secret}:ai-keys`).digest();
@@ -184,6 +205,65 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
     throw httpError(502, `AI generation failed. ${errors.join(' ')}`);
   }
 
+  // ---------- Web research (ChatGPT with web search, run in the background at OpenAI) ----------
+  async function openaiRequest(apiKey, url, init = {}) {
+    const res = await fetchImpl(url, {
+      ...init,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(25000),
+    });
+    let body;
+    try { body = await res.json(); } catch { throw new Error(`OpenAI responded ${res.status} without JSON`); }
+    if (!res.ok) throw httpError(res.status === 401 ? 400 : 502, `ChatGPT: ${body?.error?.message || `HTTP ${res.status}`}`);
+    return body;
+  }
+  function researchResult(body, model) {
+    if (body.status === 'completed') {
+      const { data, sources } = parseOpenAIResponse(body);
+      return { status: 'completed', data, sources, provider: 'chatgpt', model: body.model || model };
+    }
+    if (['failed', 'cancelled', 'incomplete'].includes(body.status)) {
+      const why = body.error?.message || body.incomplete_details?.reason || body.status;
+      return { status: 'failed', error: `ChatGPT: the research ${body.status === 'incomplete' ? 'stopped early' : 'failed'} (${why}).` };
+    }
+    return { status: 'running', responseId: body.id };
+  }
+
+  /**
+   * Starts a web research with ChatGPT. Returns { status: 'running', responseId } (poll with researchPoll)
+   * or, in test mode, the finished result right away. Needs an OpenAI key (own or shared).
+   */
+  async function researchStart({ instructions, input, schema, name, mockResult }) {
+    const c = await config();
+    if (!c.openaiKey) {
+      if (mock && mockResult) {
+        return { status: 'completed', data: mockResult(), sources: [{ url: 'https://example.com/news', title: 'Example news' }], provider: 'mock', model: 'test-mode' };
+      }
+      throw httpError(400, 'Research uses ChatGPT with web search. Add a ChatGPT (OpenAI) API key under Settings.');
+    }
+    const body = await openaiRequest(c.openaiKey, OPENAI_RESPONSES_URL, {
+      method: 'POST',
+      body: JSON.stringify({
+        model: c.openaiModel,
+        instructions,
+        input,
+        tools: [{ type: 'web_search' }],
+        text: { format: { type: 'json_schema', name: name || 'research', schema, strict: true } },
+        background: true,
+        store: true,
+      }),
+    });
+    return researchResult(body, c.openaiModel);
+  }
+
+  /** Checks a background research at OpenAI. */
+  async function researchPoll(responseId) {
+    const c = await config();
+    if (!c.openaiKey) throw httpError(400, 'The ChatGPT (OpenAI) API key was removed.');
+    const body = await openaiRequest(c.openaiKey, `${OPENAI_RESPONSES_URL}/${encodeURIComponent(responseId)}`);
+    return researchResult(body, c.openaiModel);
+  }
+
   /** Test one provider with a tiny request. */
   async function test(provider) {
     const c = await config();
@@ -204,7 +284,7 @@ function createAiService({ db, secret, fetchImpl = fetch, anthropicFactory, mock
     }
   }
 
-  return { generateJSON, publicConfig, saveConfig, test, config, ownConfig };
+  return { generateJSON, publicConfig, saveConfig, test, config, ownConfig, researchStart, researchPoll };
 }
 
-module.exports = { createAiService, createSecretBox, CLAUDE_MODEL };
+module.exports = { createAiService, createSecretBox, CLAUDE_MODEL, parseOpenAIResponse };

@@ -128,3 +128,51 @@ test('the match level decides which activity counts', async () => {
   min = null; // level 1: all activity counts, also unjudged
   assert.deepEqual(await names(), ['Karin Ström', 'Pia Lind', 'Sam Ny']);
 });
+
+test('research: ChatGPT with web search runs in the background; the message can build on it', async () => {
+  const { db, prompts } = await setup();
+  let polls = 0;
+  const started = [];
+  const ai = {
+    async config() { return { language: 'auto' }; },
+    async generateJSON(args) {
+      prompts.push(args);
+      if (args.name === 'today_picks') return { data: { picks: [{ id: 1, priority: 90, why: 'why', approach: 'ask' }, { id: 2, priority: 50, why: 'w2', approach: '' }] }, provider: 'claude', model: 'm' };
+      return { data: { text: 'Hi Karin, saw Acme is hiring sellers – how are you filling their calendars?' }, provider: 'claude', model: 'm' };
+    },
+    async researchStart(args) { started.push(args); return { status: 'running', responseId: 'resp_1' }; },
+    async researchPoll(id) {
+      assert.equal(id, 'resp_1');
+      if (++polls < 2) return { status: 'running', responseId: id };
+      return { status: 'completed', provider: 'chatgpt', model: 'gpt-5', sources: [{ url: 'https://acme.se/jobs', title: 'Jobs' }],
+        data: { identity: { confidence: 'high', note: 'ok' }, summary: 'Karin runs Acme.', company: { name: 'Acme', website: 'https://acme.se', what_they_do: 'Software' },
+          findings: [{ about: 'company', title: 'Acme hires 5 sellers', detail: 'Five open roles', relevance: 'Needs meetings', date: '2026-11', source_url: 'https://acme.se/jobs' }],
+          openers: ['Saw you are hiring sellers'] } };
+    },
+  };
+  const linkup = { accountId: 'a1', async getProfile() { return { first_name: 'Karin', last_name: 'Ström', headline: 'CEO, Acme', experience: [{ title: 'CEO', company: 'Acme' }] }; },
+    async getConversation() { return { messages: [] }; }, async checkConnectionFor() { return { status: 'connected' }; } };
+  const svc = createTodayService({ db, linkup, ai, contextText: async () => 'We book sales meetings', listAccounts: async () => accounts, log: () => {} });
+  const { items } = await svc.build({ source: 'all', user: 'Niklas' });
+  const karin = items.find((i) => i.name === 'Karin Ström');
+
+  const r = await svc.research({ itemId: karin.id, user: 'Niklas' });
+  assert.equal(r.status, 'running');
+  assert.match(started[0].instructions, /We book sales meetings/);
+  assert.match(started[0].instructions, /Only professional, public information/);
+  assert.match(started[0].input, /Current company: Acme/);
+  assert.equal((await svc.research({ itemId: karin.id })).id, r.id, 'no second research while one runs');
+  assert.equal((await svc.researchStatus(r.id)).status, 'running');
+  const done = await svc.researchStatus(r.id);
+  assert.equal(done.status, 'completed');
+  assert.equal(done.result.findings[0].title, 'Acme hires 5 sellers');
+  assert.deepEqual(done.sources, [{ url: 'https://acme.se/jobs', title: 'Jobs' }]);
+  const list = await svc.latest('all');
+  assert.equal(list.items.find((i) => i.name === 'Karin Ström').research.status, 'completed');
+
+  await svc.generate({ itemId: karin.id, senderAccountId: 'a1', user: 'Niklas' });
+  const msgPrompt = prompts[prompts.length - 1];
+  assert.match(msgPrompt.prompt, /Web research .*identity match: high/);
+  assert.match(msgPrompt.prompt, /Acme hires 5 sellers/);
+  assert.match(msgPrompt.system, /never say or imply that you researched them/);
+});

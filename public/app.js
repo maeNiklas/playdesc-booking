@@ -485,7 +485,7 @@ const V3_TASKS = {
   viewers: { title: 'Who viewed my profile?', empty: 'No relevant profile viewers in the last 30 days (only viewers the AI scored 40+ are included).' },
   activity: { title: 'Who is talking about what we do?', empty: 'No watched contact has done anything that matches your Context closely enough in the last 30 days. Lower the match level above, or watch more contacts.' },
 };
-const v3 = { task: null, data: null, open: {}, building: false, writing: false };
+const v3 = { task: null, data: null, open: {}, building: false, writing: false, researchOpen: {}, researchPolling: new Set() };
 function showV3() {
   let later = false;
   try { later = sessionStorage.getItem('pd_li_later') === '1'; } catch { /* ignoreras */ }
@@ -665,11 +665,101 @@ function v3Card(it, accounts) {
     </div>
     <div class="v3-why"><span class="v3-label">Why now</span>${esc(it.why)}${it.approach ? `<div class="muted small">Approach: ${esc(it.approach)}</div>` : ''}</div>
     <details class="v3-signals"><summary>${it.signals.length} ${it.signals.length === 1 ? 'signal' : 'signals'}</summary><ul>${signals}</ul></details>
+    ${researchBlock(it)}
     ${draft}${sent}
     ${dr || it.sent ? '' : `<div class="pr-actions">${senderSelect}<button class="small primary" data-v3-gen="${it.id}">${isConnected ? 'Write message' : 'Write connection request'}</button><button class="small ghost" data-v3-dismiss="${it.id}" title="Remove from the list for 30 days">Not now</button></div>`}
   </article>`;
 }
 function fmtDate(s) { const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); }
+
+// ---------------- Web research on a person (ChatGPT with web search) ----------------
+const safeUrl = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+function researchBlock(it) {
+  const r = it.research;
+  const company = it.company || '';
+  const who = `${(it.name || 'them').split(' ')[0]}${company ? ` and ${company}` : ''}`;
+  let inner;
+  if (!r) {
+    inner = `<button class="small" data-v3-research="${it.id}" title="ChatGPT searches the web for news about the person and company that relate to your Context">🔎 Research ${esc(who)} on the web</button>`;
+  } else if (r.status === 'running') {
+    inner = `<div class="v3-research-wait"><span class="spinner"></span> Researching ${esc(who)} on the web… <span class="muted small">usually 1–3 minutes – you can keep working</span></div>`;
+  } else if (r.status === 'failed') {
+    inner = `<div class="small error">Research failed: ${esc(r.error || 'unknown error')}</div><button class="small" data-v3-research="${it.id}">Try again</button>`;
+  } else {
+    const x = r.result || {};
+    const conf = x.identity?.confidence;
+    const confChip = conf === 'high' ? '' : `<span class="chip ${conf === 'low' ? 'bad' : 'warn'}" title="${esc(x.identity?.note || '')}">${conf === 'low' ? 'Not sure it\'s the right person' : 'Probably the right person'}</span>`;
+    const findings = (x.findings || []).map((f) => {
+      const url = safeUrl(f.source_url);
+      return `<li><strong>${esc(f.title)}</strong>${f.date ? ` <span class="muted small">· ${esc(f.date)}</span>` : ''} <span class="chip neutral">${f.about === 'person' ? 'Person' : 'Company'}</span>
+        ${f.detail ? `<div>${esc(f.detail)}</div>` : ''}${f.relevance ? `<div class="v3-research-rel">↳ ${esc(f.relevance)}</div>` : ''}
+        ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="small">${esc(hostOf(url) || 'Source')} ↗</a>` : ''}</li>`;
+    }).join('');
+    const openers = (x.openers || []).map((o) => `<li>${esc(o)}</li>`).join('');
+    const sources = (r.sources || []).filter((s) => safeUrl(s.url) && !(x.findings || []).some((f) => f.source_url === s.url)).slice(0, 6)
+      .map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || hostOf(s.url))}</a>`).join(' · ');
+    inner = `<details class="v3-research-done" ${v3.researchOpen[it.id] === false ? '' : 'open'} data-v3-research-toggle="${it.id}">
+        <summary><strong>Web research</strong> <span class="muted small">${fmtDateTime(r.finishedAt || r.createdAt)}${r.provider === 'mock' ? ' · test mode' : ''}</span> ${confChip}</summary>
+        ${x.summary ? `<p>${esc(x.summary)}</p>` : ''}
+        ${x.company?.what_they_do ? `<p class="small"><strong>${esc(x.company.name || company || 'Company')}</strong>${safeUrl(x.company.website) ? ` (<a href="${esc(x.company.website)}" target="_blank" rel="noopener noreferrer">${esc(hostOf(x.company.website))}</a>)` : ''}: ${esc(x.company.what_they_do)}</p>` : ''}
+        ${findings ? `<div class="v3-label">Found</div><ul class="v3-research-list">${findings}</ul>` : '<p class="muted small">Nothing relevant found.</p>'}
+        ${openers ? `<div class="v3-label">Ways to open the conversation</div><ul class="v3-research-openers">${openers}</ul>` : ''}
+        ${sources ? `<div class="muted small">More sources: ${sources}</div>` : ''}
+        <div class="row">${it.draft ? `<button class="small primary" data-v3-gen="${it.id}">Rewrite the message using this</button>` : '<span class="muted small">Used automatically when you write the message.</span>'}
+          <button class="small" data-v3-research="${it.id}">Research again</button></div>
+      </details>`;
+  }
+  return `<div class="v3-research" id="v3-research-${it.id}">${inner}</div>`;
+}
+function bindResearch(root = document) {
+  $$('[data-v3-research]', root).forEach((b) => b.addEventListener('click', async () => {
+    const id = Number(b.dataset.v3Research);
+    b.disabled = true;
+    try {
+      const r = await api(`/v3/today/items/${id}/research`, { body: {} });
+      updateResearch(id, r);
+    } catch (err) { toast(err.message, true); b.disabled = false; }
+  }));
+  $$('[data-v3-research-toggle]', root).forEach((d) => d.addEventListener('toggle', () => { v3.researchOpen[d.dataset.v3ResearchToggle] = d.open; }));
+  $$('[data-v3-gen]', root).forEach((b) => {
+    if (b.dataset.bound) return;
+    b.dataset.bound = '1';
+    b.addEventListener('click', async () => {
+      b.disabled = true; b.textContent = 'Writing…';
+      try { await v3Generate(b.dataset.v3Gen); } catch (err) { toast(err.message, true); }
+      reloadV3().catch((err) => toast(err.message, true));
+    });
+  });
+}
+/** Puts a research state on its card without re-rendering the card (keeps unsaved edits), and polls while it runs. */
+function updateResearch(itemId, r) {
+  const it = v3.data?.items.find((i) => i.id === itemId);
+  if (!it) return;
+  it.research = r;
+  const el = document.getElementById(`v3-research-${itemId}`);
+  if (el) {
+    el.outerHTML = researchBlock(it);
+    bindResearch(document.getElementById(`v3-research-${itemId}`));
+  }
+  if (r.status === 'running') pollResearch(itemId, r.id);
+  if (r.status === 'completed' && v3.researchPolling.has(itemId)) toast(`Research on ${it.name} is ready`);
+  if (r.status !== 'running') v3.researchPolling.delete(itemId);
+}
+function pollResearch(itemId, researchId) {
+  if (v3.researchPolling.has(itemId)) return;
+  v3.researchPolling.add(itemId);
+  const tick = async () => {
+    if (!v3.researchPolling.has(itemId)) return;
+    if (!v3.data?.items.some((i) => i.id === itemId)) { v3.researchPolling.delete(itemId); return; }
+    try {
+      const r = await api(`/v3/research/${researchId}`);
+      if (r.status !== 'running') { updateResearch(itemId, r); return; }
+    } catch { /* try again */ }
+    setTimeout(tick, 5000);
+  };
+  setTimeout(tick, 5000);
+}
 function bindV3Links() {
   $$('[data-v3-go]').forEach((a) => { if (a.dataset.bound) return; a.dataset.bound = '1'; a.addEventListener('click', (e) => { e.preventDefault(); showV3Page(a.dataset.v3Go); }); });
 }
@@ -685,11 +775,8 @@ async function reloadV3() {
 }
 function bindV3Events() {
   $$('[data-v3-sender]').forEach((s) => s.addEventListener('change', () => { v3.open[s.dataset.v3Sender] = s.value; renderV3(); }));
-  $$('[data-v3-gen]').forEach((b) => b.addEventListener('click', async () => {
-    b.disabled = true; b.textContent = 'Writing…';
-    try { await v3Generate(b.dataset.v3Gen); } catch (err) { toast(err.message, true); }
-    reloadV3().catch((err) => toast(err.message, true));
-  }));
+  bindResearch();
+  for (const it of v3.data?.items || []) if (it.research?.status === 'running') pollResearch(it.id, it.research.id);
   $$('[data-v3-dismiss]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
     try { await api(`/v3/today/items/${b.dataset.v3Dismiss}/dismiss`, { body: {} }); } catch (err) { toast(err.message, true); }

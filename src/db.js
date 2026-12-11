@@ -361,6 +361,26 @@ const SCHEMA = `
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
 
+  -- Web research on a person and their company (ChatGPT with web search), run in the background at OpenAI.
+  CREATE TABLE IF NOT EXISTS person_research (
+    id SERIAL PRIMARY KEY,
+    person_key TEXT NOT NULL,
+    person_name TEXT NOT NULL DEFAULT '',
+    company TEXT NOT NULL DEFAULT '',
+    -- running | completed | failed
+    status TEXT NOT NULL DEFAULT 'running',
+    response_id TEXT,
+    result JSONB,
+    sources JSONB,
+    error TEXT,
+    provider TEXT,
+    model TEXT,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at TIMESTAMPTZ
+  );
+  CREATE INDEX IF NOT EXISTS person_research_person ON person_research (person_key, id DESC);
+
   -- Which user a LinkedIn account belongs to, and the hosted connection links users start.
   CREATE TABLE IF NOT EXISTS linkedin_owners (
     account_id TEXT PRIMARY KEY,

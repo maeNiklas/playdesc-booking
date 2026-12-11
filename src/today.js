@@ -215,6 +215,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     const out = [];
     for (const it of items) {
       const msgs = await db.all('SELECT * FROM prospect_messages WHERE lookup_id IS NULL AND person_key = $1 ORDER BY id DESC', [it.person_key]);
+      const research = await db.get('SELECT * FROM person_research WHERE person_key = $1 ORDER BY id DESC LIMIT 1', [it.person_key]);
       out.push({
         id: it.id, rank: it.rank, key: it.person_key, name: it.name, headline: it.headline, picture: it.picture, company: it.company,
         profile_url: it.profile_url, priority: it.priority, why: it.why, approach: it.approach,
@@ -222,6 +223,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         accounts: connected[it.person_key] || [],
         draft: msgs.find((m) => m.status === 'draft') || null,
         sent: msgs.find((m) => m.status === 'sent' && new Date(m.sent_at) >= new Date(list.created_at)) || null,
+        research: research ? publicResearch(research) : null,
       });
     }
     return { list, items: out };
@@ -285,6 +287,9 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     const history = await db.all(`SELECT text, mode, sent_at, sender_account_name FROM prospect_messages WHERE person_key = $1 AND status = 'sent' ORDER BY sent_at DESC LIMIT 3`, [it.key]);
     const conversation = mode === 'message' ? await conversationWith(sender.id, it.profile_url) : [];
     const viewedSender = it.signals.some((s) => s.type === 'viewer' && s.viewed_account_id === sender.id);
+    const research = await db.get(`SELECT * FROM person_research WHERE person_key = $1 AND status = 'completed'
+      AND created_at > now() - interval '${RESEARCH_FRESH_DAYS} days' ORDER BY id DESC LIMIT 1`, [it.key]);
+    const rs = research ? asJson(research.result) : null;
 
     const cfg = await ai.config();
     const context = await contextText();
@@ -298,12 +303,13 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         ? 'The recipient recently viewed the sender\'s LinkedIn profile; you may mention it lightly and naturally, never in a pushy way.'
         : 'Never say that we track, watch or monitor them, and do not mention profile views.',
       'Sound like a real person: plain words, no hype, no buzzwords, no flattery, no emojis, no placeholders like [Name]. Use the recipient\'s first name. Do not invent facts that are not in the inputs. Do not sign with a name.',
+      rs ? 'You also get web research on the recipient and their company. If a finding gives a natural, specific reason to talk that relates to what the sender\'s company does, you may build the opening on it instead of the LinkedIn signal. Use at most one or two facts, refer to them the way a well-informed person would (e.g. "saw that you …"), and never say or imply that you researched them. Ignore findings the research marks as uncertain.' : null,
       languageInstruction(cfg.language),
       '',
       '<context>',
       context || '(No context documents added yet.)',
       '</context>',
-    ].join('\n');
+    ].filter((x) => x != null).join('\n');
     const p = profile.data;
     const prompt = [
       `Sender: ${sender.name}`,
@@ -320,6 +326,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       it.approach ? `Suggested approach: ${it.approach}` : null,
       history.length ? `\nMessages we sent them before:\n${history.map((h) => `- ${iso(h.sent_at)} (${h.mode === 'invite' ? 'connection request' : 'message'}): ${clip(h.text, 300)}`).join('\n')}` : null,
       conversation.length ? `\nRecent LinkedIn conversation (oldest first):\n${conversation.join('\n')}` : null,
+      rs ? `\nWeb research (${iso(research.created_at)}, identity match: ${rs.identity?.confidence || '?'}):\n${researchText(rs)}` : null,
     ].filter((x) => x != null).join('\n');
     const first = String(it.name || '').split(' ')[0];
     const r = await ai.generateJSON({
@@ -337,7 +344,130 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return row;
   }
 
-  return { build, latest, get, dismiss, generate, collect, SOURCES };
+  // ---------- Web research on a person and their company ----------
+  async function research({ itemId, user }) {
+    const it = await db.get('SELECT * FROM today_items WHERE id = $1', [itemId]);
+    if (!it) throw httpError(404, 'The person is not on the list.');
+    const running = await db.get(`SELECT * FROM person_research WHERE person_key = $1 AND status = 'running' AND created_at > now() - interval '15 minutes'
+      ORDER BY id DESC LIMIT 1`, [it.person_key]);
+    if (running) return publicResearch(running);
+    const accounts = await listAccounts().catch(() => []);
+    const fetcher = accounts.find((a) => a.id === linkup.accountId) || accounts[0];
+    const profile = fetcher ? await profileFor(fetcher.id, it.profile_url) : { data: null };
+    const p = profile.data;
+    const company = it.company || p?.experience?.find((e) => !e.end)?.company || p?.experience?.[0]?.company || '';
+    const signals = typeof it.signals === 'string' ? JSON.parse(it.signals) : it.signals || [];
+    const context = await contextText();
+    const cfg = await ai.config();
+    const instructions = [
+      'You research a B2B prospect on the web before a salesperson contacts them on LinkedIn.',
+      'Goal: find recent, verifiable facts about the person and their current company that relate to what the seller offers (see the context documents) and that make a natural, specific opening for a conversation. Examples: the company\'s news, growth, hiring, funding, new markets, launches, partnerships, problems or priorities they talk about, the person\'s talks, articles, interviews, podcasts or posts.',
+      'Search the web. Prefer the last 12 months and say when something happened. Every finding must have a source URL you actually found. Do not invent anything; if you find little, return fewer findings.',
+      'Make sure you have the right person: match name, title and company with the LinkedIn data given. If you cannot confirm the identity, say so in identity.note, set confidence low and keep to company facts.',
+      'Only professional, public information. Never include private life, family, health, address, political or religious views, or anything sensitive.',
+      'For each finding explain in "relevance" how it connects to the seller\'s offer. Then write 2–3 short conversation openers the salesperson could use on LinkedIn – specific, natural, no flattery, no pitch, each built on a finding.',
+      languageInstruction(cfg.language),
+      '',
+      '<context>',
+      context || '(No context documents have been added yet – focus on what the company is working on right now.)',
+      '</context>',
+    ].join('\n');
+    const input = [
+      `Person: ${it.name || p?.name || 'Unknown'}`,
+      it.headline || p?.headline ? `LinkedIn headline: ${it.headline || p.headline}` : null,
+      company ? `Current company: ${company}` : null,
+      p?.location ? `Location: ${p.location}` : null,
+      p?.industry ? `Industry: ${p.industry}` : null,
+      p?.experience?.length ? `Experience:\n${p.experience.map((e) => `- ${e.title || '?'} at ${e.company || '?'} (${e.start || '?'}–${e.end || 'now'})`).join('\n')}` : null,
+      p?.summary ? `About: ${clip(p.summary, 600)}` : null,
+      `LinkedIn: ${it.profile_url}`,
+      signals.length ? `\nWhat we already know from LinkedIn:\n${signals.map((s) => `- ${s.title}${s.text ? `: ${clip(s.text, 200)}` : ''}`).join('\n')}` : null,
+    ].filter((x) => x != null).join('\n');
+    const r = await ai.researchStart({
+      instructions, input, schema: RESEARCH_SCHEMA, name: 'prospect_research',
+      mockResult: () => ({
+        identity: { confidence: 'high', note: 'Name, title and company match the LinkedIn profile.' },
+        summary: `${it.name} is ${it.headline || 'working'}${company ? ` at ${company}` : ''}. Test mode – no real web search was made.`,
+        company: { name: company || 'Example AB', website: 'https://example.com', what_they_do: 'Makes software for B2B sales teams.' },
+        findings: [
+          { about: 'company', title: `${company || 'The company'} is hiring three salespeople`, detail: 'Three open sales roles posted in the last month.', relevance: 'A growing sales team needs more meetings booked – close to what you offer.', date: '2026-11', source_url: 'https://example.com/jobs' },
+          { about: 'person', title: `${it.name} spoke about outbound at a conference`, detail: 'Talked about how hard it is to get replies on cold outreach.', relevance: 'A problem your offer solves.', date: '2026-10', source_url: 'https://example.com/talk' },
+        ],
+        openers: [`Saw that ${company || 'you'} are growing the sales team – how are you thinking about filling the new reps' calendars?`, 'Your talk on cold outreach hit home – what has worked best for you lately?'],
+      }),
+    });
+    const row = await db.get(`INSERT INTO person_research (person_key, person_name, company, status, response_id, result, sources, error, provider, model, created_by, finished_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+    [it.person_key, it.name || '', company, r.status, r.responseId || null, r.data ? JSON.stringify(r.data) : null, r.sources ? JSON.stringify(r.sources) : null,
+      r.error || null, r.provider || 'chatgpt', r.model || null, user || '', r.status === 'running' ? null : new Date().toISOString()]);
+    return publicResearch(row);
+  }
+
+  /** The state of a research; asks OpenAI while it's still running. */
+  async function researchStatus(id) {
+    let row = await db.get('SELECT * FROM person_research WHERE id = $1', [id]);
+    if (!row) throw httpError(404, 'Research not found.');
+    if (row.status === 'running' && row.response_id) {
+      let r;
+      try { r = await ai.researchPoll(row.response_id); } catch (err) {
+        if (Date.now() - new Date(row.created_at).getTime() < 15 * 60e3 && err.status !== 400) return publicResearch(row); // try again on the next poll
+        r = { status: 'failed', error: err.message };
+      }
+      if (r.status === 'running' && Date.now() - new Date(row.created_at).getTime() > 15 * 60e3) r = { status: 'failed', error: 'The research took too long. Try again.' };
+      if (r.status !== 'running') {
+        row = await db.get(`UPDATE person_research SET status = $2, result = $3, sources = $4, error = $5, model = COALESCE($6, model), finished_at = now()
+          WHERE id = $1 RETURNING *`, [id, r.status, r.data ? JSON.stringify(r.data) : null, r.sources ? JSON.stringify(r.sources) : null, r.error || null, r.model || null]);
+      }
+    }
+    return publicResearch(row);
+  }
+
+  return { build, latest, get, dismiss, generate, collect, research, researchStatus, SOURCES };
 }
+
+const RESEARCH_FRESH_DAYS = 30;
+const asJson = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
+function publicResearch(r) {
+  return { id: r.id, status: r.status, result: r.result ? asJson(r.result) : null, sources: r.sources ? asJson(r.sources) : [], error: r.error,
+    provider: r.provider, model: r.model, createdAt: r.created_at, finishedAt: r.finished_at, createdBy: r.created_by };
+}
+/** Research findings as text for the message prompt (uncertain identity: company facts only). */
+function researchText(rs) {
+  const lowId = rs.identity?.confidence === 'low';
+  const findings = (rs.findings || []).filter((f) => !lowId || f.about === 'company');
+  return [
+    rs.summary ? `Summary: ${clip(rs.summary, 500)}` : null,
+    rs.company?.what_they_do ? `Company: ${rs.company.name || ''} – ${clip(rs.company.what_they_do, 300)}` : null,
+    ...findings.slice(0, 6).map((f) => `- ${f.date ? `${f.date} · ` : ''}${f.title}: ${clip(f.detail, 300)} (relevance: ${clip(f.relevance, 200)})`),
+    rs.openers?.length ? `Possible openers:\n${rs.openers.slice(0, 3).map((o) => `- ${clip(o, 300)}`).join('\n')}` : null,
+  ].filter(Boolean).join('\n');
+}
+const RESEARCH_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['identity', 'summary', 'company', 'findings', 'openers'],
+  properties: {
+    identity: {
+      type: 'object', additionalProperties: false, required: ['confidence', 'note'],
+      properties: { confidence: { type: 'string', enum: ['high', 'medium', 'low'] }, note: { type: 'string' } },
+    },
+    summary: { type: 'string' },
+    company: {
+      type: 'object', additionalProperties: false, required: ['name', 'website', 'what_they_do'],
+      properties: { name: { type: 'string' }, website: { type: 'string' }, what_they_do: { type: 'string' } },
+    },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false, required: ['about', 'title', 'detail', 'relevance', 'date', 'source_url'],
+        properties: {
+          about: { type: 'string', enum: ['person', 'company'] },
+          title: { type: 'string' }, detail: { type: 'string' }, relevance: { type: 'string' }, date: { type: 'string' }, source_url: { type: 'string' },
+        },
+      },
+    },
+    openers: { type: 'array', items: { type: 'string' } },
+  },
+};
 
 module.exports = { createTodayService, SOURCES };

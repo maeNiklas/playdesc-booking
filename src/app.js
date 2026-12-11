@@ -635,6 +635,15 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { today } = await getCtx(req.tenantId);
     res.json(await today.generate({ itemId: toId(req.params.id), senderAccountId: (req.body || {}).senderAccountId || null, user: req.user }));
   }));
+  // Web research on the person and their company (ChatGPT with web search, runs in the background).
+  app.post('/api/v3/today/items/:id/research', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json(await today.research({ itemId: toId(req.params.id), user: req.user }));
+  }));
+  app.get('/api/v3/research/:id', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json(await today.researchStatus(toId(req.params.id)));
+  }));
   app.post('/api/v3/today/items/:id/dismiss', wrap(async (req, res) => {
     const { today } = await getCtx(req.tenantId);
     await today.dismiss(toId(req.params.id));

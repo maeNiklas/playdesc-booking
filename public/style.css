@@ -473,6 +473,14 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .v3-signals summary { cursor: pointer; color: var(--muted); }
 .v3-signals ul { margin: 6px 0 0; padding-left: 4px; list-style: none; display: grid; gap: 6px; }
 .v3-quote { color: #374151; margin: 2px 0 0 22px; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.v3-research { margin-top: 8px; font-size: 13.5px; }
+.v3-research-wait { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: #374151; }
+.v3-research-done { border: 1px solid #e9d5ff; background: #faf5ff; border-radius: var(--radius); padding: 8px 12px; }
+.v3-research-done summary { cursor: pointer; }
+.v3-research-done p { margin: 8px 0; }
+.v3-research-list, .v3-research-openers { margin: 4px 0 10px; padding-left: 18px; display: grid; gap: 8px; }
+.v3-research-rel { color: #6b21a8; font-size: 12.5px; }
+.v3-research-openers li { font-style: italic; }
 .v3-draft { margin-top: 10px; border: 1px solid #bae6fd; background: #f0f9ff; border-radius: var(--radius); padding: 10px 12px; }
 .v3-draft textarea { font-size: 14px; line-height: 1.5; background: #fff; }
 .v3-card .pr-actions select { width: auto; max-width: 240px; padding: 4px 8px; font-size: 13px; }
