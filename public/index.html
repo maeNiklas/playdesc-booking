@@ -26,38 +26,12 @@
     </form>
   </section>
 
-  <!-- Version chooser -->
-  <section id="chooser-view" class="chooser" hidden>
-    <div class="chooser-inner">
-      <img src="img/playdesc-logo.svg" alt="playdesc" class="logo">
-      <h1>Hi <span class="chooser-name"></span>, what would you like to open?</h1>
-      <div class="chooser-cards">
-        <button class="choice" data-version="v1">
-          <span class="sq c-blue big">MB</span>
-          <span class="choice-title">Meeting booked</span>
-          <span class="muted">Version 1 · LinkedIn follow-up for booked meetings.</span>
-        </button>
-        <button class="choice admin-only" data-version="v2">
-          <span class="sq c-ink big">V2</span>
-          <span class="choice-title">Version 2</span>
-          <span class="muted">The next version of the app. Admins only.</span>
-        </button>
-        <button class="choice" data-version="v3">
-          <span class="sq c-sky big">V3</span>
-          <span class="choice-title">Version 3</span>
-          <span class="muted">Pick a task – e.g. who to work on today – and send AI-written LinkedIn messages. Everything in one place.</span>
-        </button>
-      </div>
-      <button class="link small chooser-logout" data-logout>Log out</button>
-    </div>
-  </section>
-
-  <!-- Version 3: task-based, self-contained (setup pages are moved in from V2 at runtime) -->
+  <!-- The app -->
   <div id="v3-view" class="shell v3" hidden>
     <aside class="sidebar">
-      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"><span class="chip-brand">Version 3</span></div>
+      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"></div>
       <nav class="nav">
-        <div class="nav-section">Version 3</div>
+        <div class="nav-section">Tasks</div>
         <button data-v3-nav="home" class="active"><span class="sq c-ink">H</span>Home</button>
         <button data-v3-nav="task-all"><span class="sq c-sky">★</span>Work on today</button>
         <button data-v3-nav="task-viewers"><span class="sq c-purple">PV</span>Profile viewers</button>
@@ -75,7 +49,7 @@
       <div class="sidebar-foot">
         <span class="chip warn v3-mock" hidden title="Nothing is sent to LinkedIn">Test mode</span>
         <div class="me"><span class="avatar sm v3-avatar"></span><span class="v3-name"></span></div>
-        <div class="foot-links"><button class="link small v3-password" hidden>Change password</button><button class="link small" data-switch-version>Switch version</button><button class="link small" data-logout>Log out</button></div>
+        <div class="foot-links"><button class="link small" id="change-password" hidden>Change password</button><button class="link small" id="logout">Log out</button></div>
       </div>
     </aside>
     <div class="main">
@@ -127,50 +101,8 @@
         <div id="v3-list"></div>
       </section>
 
-      <div id="v3-pages" class="page"></div>
-    </main>
-    </div>
-  </div>
-
-  <!-- Version 2 (admins only) -->
-  <div id="v2-view" class="shell" hidden>
-    <aside class="sidebar">
-      <div class="brand"><img src="img/playdesc-logo.svg" alt="playdesc" class="logo"><span class="chip-brand">Version 2</span></div>
-      <nav class="nav">
-        <div class="nav-section">Version 2</div>
-        <button data-v2tab="overview" class="active"><span class="sq c-ink">O</span>Overview</button>
-        <button data-v2tab="newcontacts"><span class="sq c-green">NC</span>New Contacts</button>
-        <button data-v2tab="watched"><span class="sq c-purple">W</span>Watched</button>
-        <button data-v2tab="companies"><span class="sq c-teal">CM</span>Company match</button>
-        <button data-v2tab="prospects"><span class="sq c-red">PR</span>Prospects</button>
-        <div class="nav-section">Configuration</div>
-        <button data-v2tab="context"><span class="sq c-indigo">CX</span>Context</button>
-        <button data-v2tab="settings"><span class="sq c-ink">ST</span>Settings</button>
-        <button data-v2tab="linkedin"><span class="sq c-blue">LI</span>LinkedIn Setup</button>
-        <button data-v2tab="webhooks"><span class="sq c-orange">WH</span>Webhooks</button>
-      </nav>
-      <div class="sidebar-foot">
-        <div class="me"><span class="avatar sm c-green v2-avatar"></span><span class="v2-name"></span></div>
-        <div class="foot-links"><button class="link small" data-switch-version>Switch version</button><button class="link small" data-logout>Log out</button></div>
-      </div>
-    </aside>
-    <div class="main">
-      <header class="crumb"><span class="sq c-ink" id="v2-crumb-sq">O</span><span id="v2-crumb-label">Overview</span></header>
-      <main class="page">
-        <section id="v2tab-overview" class="v2tab">
-        <div class="page-head">
-          <h1>Version 2</h1>
-          <p class="muted">The next version of the app is being built here. Only admins can see this part – users keep using Meeting booked.</p>
-        </div>
-        <div class="panel v2-empty">
-          <span class="sq c-ink big">V2</span>
-          <h2>Under construction</h2>
-          <p class="muted">Nothing here yet.</p>
-          <button class="primary" data-goto-v1>Go to Meeting booked</button>
-        </div>
-        </section>
-
-        <section id="v2tab-newcontacts" class="v2tab" hidden>
+      <div id="v3-pages" class="page">
+        <section id="page-newcontacts" class="v3-page" hidden>
           <div class="page-head row-head">
             <div>
               <h1>New Contacts</h1>
@@ -193,54 +125,31 @@
           <div id="nc-timeline" class="timeline"></div>
         </section>
 
-        <section id="v2tab-companies" class="v2tab" hidden>
-          <div class="page-head row-head">
-            <div>
-              <h1>Company match</h1>
-              <p class="muted">Companies received via webhook or searched manually, and which of your first-degree connections work there.</p>
-            </div>
-            <button type="button" class="link small" data-goto-settings>Webhook settings →</button>
+        <section id="page-watched" class="v3-page" hidden>
+          <div class="page-head">
+            <h1>Watched contacts</h1>
+            <p class="muted">For watched contacts, posts, reshares, comments and reactions are fetched to the timeline – once a day per contact (approx. 3 credits). Other contacts' posts appear via the accounts' feeds.</p>
           </div>
-
-          <form id="fm-form" class="fm-search">
-            <input name="company_name" placeholder="Company name" aria-label="Company name">
-            <input name="domain" placeholder="Domain, e.g. acme.com" aria-label="Domain">
-            <input name="linkedin_url" placeholder="LinkedIn URL (optional)" aria-label="LinkedIn URL">
-            <textarea name="signal" rows="1" placeholder="Signal – why reach out now? (optional)" aria-label="Signal"></textarea>
-            <label class="fm-force" title="Search again even if the company was searched in the last 24 hours"><input type="checkbox" name="force"> Fresh search</label>
-            <button class="primary" id="fm-search">Find contacts</button>
-          </form>
-
-          <div class="fm-layout">
-            <div class="fm-list" id="fm-list"></div>
-            <aside class="fm-panel panel" id="fm-panel">
-              <p class="muted empty">Select a company to see who you know there.</p>
-            </aside>
+          <div class="panel wa-panel">
+            <form id="wa-form" class="row" style="margin-top:0">
+              <input id="wa-url" type="text" inputmode="url" placeholder="https://www.linkedin.com/in/name" style="flex:1;min-width:220px">
+              <button class="primary">Watch</button>
+            </form>
+            <div class="row">
+              <button id="wa-nc" type="button">Add all new connections</button>
+            </div>
+            <label style="display:flex;gap:8px;align-items:center;margin-bottom:0"><input type="checkbox" id="wa-auto" style="width:auto;margin:0"> Automatically watch new connections when they appear</label>
+          </div>
+          <p class="muted small" id="wa-count" style="margin:12px 0 8px"></p>
+          <div class="table-wrap">
+            <table class="grid" id="wa-table">
+              <thead><tr><th>Contact</th><th>Added by</th><th>Last fetched</th><th>Activities</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
           </div>
         </section>
 
-        <section id="v2tab-prospects" class="v2tab" hidden>
-          <div class="page-head row-head">
-            <div>
-              <h1>Prospects</h1>
-              <p class="muted" id="pr-sub">Watched contacts' activity, people who viewed your profile and people at matched companies – scored by AI against your Context.</p>
-            </div>
-            <button id="pr-score" class="primary">Score new companies</button>
-          </div>
-          <div class="toolbar">
-            <select id="pr-min">
-              <option value="0">All people</option>
-              <option value="40">Score 40+</option>
-              <option value="60" selected>Score 60+</option>
-              <option value="80">Score 80+</option>
-            </select>
-            <input id="pr-search" type="search" placeholder="Search company or person…" autocomplete="off">
-          </div>
-          <div id="pr-notice" class="notice"></div>
-          <div id="pr-list"></div>
-        </section>
-
-        <section id="v2tab-context" class="v2tab" hidden>
+        <section id="page-context" class="v3-page" hidden>
           <div class="page-head row-head">
             <div>
               <h1>Context</h1>
@@ -254,10 +163,10 @@
           <div id="cx-list" class="cx-list"></div>
         </section>
 
-        <section id="v2tab-settings" class="v2tab" hidden>
+        <section id="page-settings" class="v3-page" hidden>
           <div class="page-head">
             <h1>Settings</h1>
-            <p class="muted">Configuration for Version 2.</p>
+            <p class="muted">AI providers and how messages are written.</p>
           </div>
           <div class="settings-stack">
             <div class="panel" id="ai-panel">
@@ -287,71 +196,27 @@
                 </select>
               </label>
             </div>
-            <div class="panel v2-only">
-              <h2>Company match webhook</h2>
-              <p class="small muted">Send a <code>POST</code> request with JSON to the URL below – e.g. from Zapier, Make, n8n or your CRM. The response contains the contacts right away.</p>
-              <div class="secret-box"><input readonly id="fm-url"><button type="button" id="fm-copy">Copy</button></div>
-              <button type="button" id="fm-rotate" class="link small">Create new URL (the old one stops working)</button>
-              <details class="fm-docs">
-                <summary class="small"><strong>Example</strong> request and response</summary>
-                <pre class="code">POST &lt;the URL above&gt;
-Content-Type: application/json
-
-{
-  "company_name": "Acme Inc",
-  "domain": "acme.com",
-  "linkedin_url": "https://www.linkedin.com/company/acme",
-  "signal": "Acme just raised a Series B and is hiring 5 sales reps –
-             a good time to talk about scaling their outbound."
-}</pre>
-                <p class="small">Only one of <code>company_name</code>, <code>domain</code> and <code>linkedin_url</code> is required. <code>signal</code> is optional free text (up to 10,000 characters) about the signal and why the company is relevant to contact – it is shown with the company in Company match. <code>reason</code>, <code>context</code> and <code>notes</code> also work as field names. If the same company is sent again, each new signal is saved with its time. Field names such as <code>companyName</code>, <code>website</code> and <code>linkedin</code> also work, as does a list of up to 10 companies. The key can instead be sent in the <code>X-Playdesc-Token</code> or <code>Authorization: Bearer …</code> header.</p>
-                <pre class="code">{
-  "lookup_id": 12,
-  "status": "done",
-  "company": { "name": "Acme Inc", "domain": "acme.com",
-               "linkedin_url": "https://www.linkedin.com/company/acme",
-               "matched_by": "domain" },
-  "signal": "Acme just raised a Series B and is hiring 5 sales reps – …",
-  "signal_count": 1,
-  "connection_count": 1,
-  "connections": [
-    { "name": "Karen Stone", "headline": "Head of Marketing at Acme",
-      "location": "London", "profile_url": "https://www.linkedin.com/in/…",
-      "connected_to": { "account_id": "…", "account_name": "niklas@…" } }
-  ]
-}</pre>
-                <p class="small muted">The same company within 24 hours returns the saved result (<code>"reused": true</code>) without new searches.</p>
-              </details>
-            </div>
           </div>
         </section>
 
-        <section id="v2tab-watched" class="v2tab" hidden>
-          <div class="page-head">
-            <h1>Watched contacts</h1>
-            <p class="muted">For watched contacts, posts, reshares, comments and reactions are fetched to the timeline – once a day per contact (approx. 3 credits). Other contacts' posts appear via the accounts' feeds.</p>
-          </div>
-          <div class="panel wa-panel">
-            <form id="wa-form" class="row" style="margin-top:0">
-              <input id="wa-url" type="text" inputmode="url" placeholder="https://www.linkedin.com/in/name" style="flex:1;min-width:220px">
-              <button class="primary">Watch</button>
-            </form>
-            <div class="row">
-              <button id="wa-mb" type="button">Add everyone from Meeting booked</button>
-              <button id="wa-nc" type="button">Add all new connections</button>
+        <section id="page-linkedin" class="v3-page" hidden>
+          <div class="page-head row-head">
+            <div>
+              <h1>LinkedIn Setup</h1>
+              <p class="muted" id="li-count">Accounts connected to LinkupAPI.</p>
             </div>
-            <label style="display:flex;gap:8px;align-items:center;margin-bottom:0"><input type="checkbox" id="wa-auto" style="width:auto;margin:0"> Automatically watch new connections when they appear</label>
+            <button id="li-refresh">Refresh</button>
           </div>
-          <p class="muted small" id="wa-count" style="margin:12px 0 8px"></p>
           <div class="table-wrap">
-            <table class="grid" id="wa-table">
-              <thead><tr><th>Contact</th><th>Added by</th><th>Last fetched</th><th>Activities</th><th></th></tr></thead>
+            <table class="grid" id="li-table">
+              <thead><tr><th>Account</th><th>Platform</th><th>Status</th><th>Country</th><th>Licences</th><th>Connected</th><th>Last updated</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
+          <p class="small muted" style="margin-top:10px">The account marked <strong>Main account</strong> is the default sender of messages and connection requests (LINKUP_ACCOUNT_ID in Vercel).</p>
         </section>
 
-        <section id="v2tab-webhooks" class="v2tab" hidden>
+        <section id="page-webhooks" class="v3-page" hidden>
           <div class="page-head row-head">
             <div>
               <h1>Webhooks</h1>
@@ -378,154 +243,25 @@ Content-Type: application/json
             <summary><strong>What is sent</strong> and how the receiver verifies it comes from playdesc</summary>
             <p class="small">One <code>POST</code> request with <code>Content-Type: application/json</code> per new connection:</p>
             <pre class="code">{
-  "event": "new_contact",
-  "test": false,
-  "contact": {
-    "name": "Anna Smith",
-    "job_title": "CEO at Example Inc",
-    "profile_url": "https://www.linkedin.com/in/anna-smith",
-    "profile_picture": "https://media.licdn.com/…"
-  },
-  "linkedin_account": { "id": "6b07ed63…", "name": "niklas@…" },
-  "source": "detected",
-  "detected_at": "2026-12-01T13:27:00.000Z"
-}</pre>
-            <p class="small"><code>source</code> is <code>accepted_invitation</code> when the person accepted an invite from the Meeting booked account, otherwise <code>detected</code>. Test requests have <code>"test": true</code>.</p>
+        ": "new_contact",
+        : false,
+        ct": {
+        e": "Anna Smith",
+        _title": "CEO at Example Inc",
+        file_url": "https://www.linkedin.com/in/anna-smith",
+        file_picture": "https://media.licdn.com/…"
+        
+        din_account": { "id": "6b07ed63…", "name": "niklas@…" },
+        e": "detected",
+        ted_at": "2026-12-01T13:27:00.000Z"
+        
+            <p class="small"><code>source</code> is <code>accepted_invitation</code> when the person accepted an invite from the main account, otherwise <code>detected</code>. Test requests have <code>"test": true</code>.</p>
             <p class="small"><strong>Signature:</strong> the <code>X-Playdesc-Signature: v1=&lt;hex&gt;</code> header is an HMAC-SHA256 using the webhook's secret key over <code>&lt;X-Playdesc-Timestamp&gt;.&lt;raw body&gt;</code>. Verifying it is optional but recommended.</p>
             <p class="small"><strong>Retries:</strong> if the receiver doesn't respond with 2xx within 8 seconds, new attempts are made after 1, 5, 30, 120 and 720 minutes (6 attempts in total). Retries run when New Contacts fetches new connections and during the daily check.</p>
           </details>
         </section>
 
-        <section id="v2tab-linkedin" class="v2tab" hidden>
-          <div class="page-head row-head">
-            <div>
-              <h1>LinkedIn Setup</h1>
-              <p class="muted" id="li-count">Accounts connected to LinkupAPI.</p>
-            </div>
-            <button id="li-refresh">Refresh</button>
-          </div>
-          <div class="table-wrap">
-            <table class="grid" id="li-table">
-              <thead><tr><th>Account</th><th>Platform</th><th>Status</th><th>Country</th><th>Licences</th><th>Connected</th><th>Last updated</th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-          <p class="small muted" style="margin-top:10px">The account marked <strong>Used by Meeting booked</strong> is the one that sends messages and connection requests (LINKUP_ACCOUNT_ID in Vercel).</p>
-        </section>
-      </main>
-    </div>
-  </div>
-
-  <!-- The app (Meeting booked, version 1) -->
-  <div id="app-view" class="shell" hidden>
-    <aside class="sidebar">
-      <div class="brand">
-        <img src="img/playdesc-logo.svg" alt="playdesc" class="logo">
-        <span class="chip-brand">Meeting booked</span>
-      </div>
-
-      <nav class="nav">
-        <div class="nav-section">Outreach</div>
-        <button data-tab="send" class="active"><span class="sq c-blue">S</span>Send</button>
-        <button data-tab="log"><span class="sq c-green">L</span>Log</button>
-
-        <div class="nav-section">Database</div>
-        <button data-tab="contacts"><span class="sq c-teal">C</span>Contacts</button>
-        <button data-tab="templates"><span class="sq c-purple">T</span>Templates</button>
-
-        <div class="nav-section admin-only" hidden>Admin</div>
-        <button data-tab="users" class="admin-only" hidden><span class="sq c-orange">U</span>Users</button>
-      </nav>
-
-      <div class="sidebar-foot">
-        <span id="mock-badge" class="chip warn" hidden title="Nothing is sent to LinkedIn">Test mode</span>
-        <div class="me"><span class="avatar sm" id="user-avatar"></span><span id="user-name"></span></div>
-        <div class="foot-links"><button id="change-password" class="link small" hidden>Change password</button><button class="link small" data-switch-version>Switch version</button><button id="logout" class="link small">Log out</button></div>
-      </div>
-    </aside>
-
-    <div class="main">
-      <header class="crumb">
-        <span class="sq" id="crumb-sq"></span><span id="crumb-label"></span>
-      </header>
-
-      <main class="page">
-        <!-- Send -->
-        <section id="tab-send" class="tab">
-          <div class="page-head">
-            <h1>Send message</h1>
-            <p class="muted">Find the person you booked a meeting with, choose a template and send.</p>
-          </div>
-          <div class="send-layout">
-            <div class="panel search-panel">
-              <input id="search" type="search" placeholder="Search by name or company…" autocomplete="off">
-              <p id="search-meta" class="muted small"></p>
-              <ul id="results" class="results"></ul>
-              <button id="add-contact" class="link small">+ Add person manually</button>
-            </div>
-            <div id="detail" class="panel detail">
-              <p class="muted empty">Search for and select a person on the left.</p>
-            </div>
-          </div>
-        </section>
-
-        <!-- Contacts -->
-        <section id="tab-contacts" class="tab" hidden>
-          <div class="page-head row-head">
-            <div>
-              <h1>Contacts</h1>
-              <p class="muted" id="contacts-count"></p>
-            </div>
-            <button id="toggle-import" class="primary">Import call list</button>
-          </div>
-
-          <div id="import-panel" class="panel import-panel" hidden>
-            <h2>Import call list</h2>
-            <p class="small">Upload a CSV file (from Excel: <em>Save as → CSV</em>) or paste it directly. The first row must contain headers:
-              <code>First name</code> <code>Last name</code> (or <code>Name</code>), <code>Company</code>, <code>Title</code>, <code>LinkedIn</code>, <code>Email</code>, <code>Phone</code>. Swedish headers work too.</p>
-            <p class="small muted">People who already exist (same LinkedIn URL) are updated instead of duplicated.</p>
-            <input type="file" id="import-file" accept=".csv,.txt,text/csv">
-            <textarea id="import-text" rows="8" placeholder="First name;Last name;Company;LinkedIn&#10;Anna;Smith;Example Inc;https://www.linkedin.com/in/annasmith"></textarea>
-            <div class="row">
-              <button id="import-btn" class="primary">Import</button>
-              <span id="import-result" class="small"></span>
-            </div>
-          </div>
-
-          <div class="toolbar">
-            <input id="contacts-search" type="search" placeholder="Search…" autocomplete="off">
-            <select id="contacts-status">
-              <option value="">All statuses</option>
-              <option value="connected">Connected</option>
-              <option value="pending_sent">Invite sent</option>
-              <option value="pending_received">Invited you</option>
-              <option value="not_connected">Not connected</option>
-              <option value="unknown">Unknown status</option>
-              <option value="no_url">No LinkedIn</option>
-            </select>
-          </div>
-          <div class="table-wrap">
-            <table class="grid" id="contacts-table">
-              <thead><tr><th>Name</th><th>Company</th><th>Status</th><th>Title</th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </section>
-
-        <!-- Templates -->
-        <section id="tab-templates" class="tab" hidden>
-          <div class="page-head row-head">
-            <div>
-              <h1>Templates</h1>
-              <p class="muted">Placeholders: <code>{firstname}</code> <code>{lastname}</code> <code>{name}</code> <code>{company}</code> <code>{title}</code> <code>{meetingdate}</code> <code>{meetingtime}</code> <code>{booker}</code></p>
-            </div>
-            <button id="new-template" class="primary">+ New template</button>
-          </div>
-          <div id="template-list" class="template-grid"></div>
-        </section>
-
-        <!-- Users -->
-        <section id="tab-users" class="tab" hidden>
+        <section id="page-users" class="v3-page" hidden>
           <div class="page-head row-head">
             <div>
               <h1>Users</h1>
@@ -539,27 +275,10 @@ Content-Type: application/json
               <tbody></tbody>
             </table>
           </div>
-          <p class="small muted" style="margin-top:10px"><strong>Users</strong> can import, search and send. <strong>Admins</strong> can also add and remove users. Accounts marked <em>Fixed</em> are defined in Vercel (APP_USERS) and are changed there.</p>
+          <p class="small muted" style="margin-top:10px"><strong>Users</strong> can use the tasks and send messages. <strong>Admins</strong> can also manage sources, configuration and users. Accounts marked <em>Fixed</em> are defined in Vercel (APP_USERS) and are changed there.</p>
         </section>
-
-        <!-- Log -->
-        <section id="tab-log" class="tab" hidden>
-          <div class="page-head row-head">
-            <div>
-              <h1>Log</h1>
-              <p class="muted">Queued messages are sent automatically once the person has accepted the connection request.</p>
-            </div>
-            <button id="process-now">Check pending now</button>
-          </div>
-          <div class="notice" id="webhook-status"></div>
-          <div class="table-wrap">
-            <table class="grid" id="log-table">
-              <thead><tr><th>Created</th><th>Person</th><th>Status</th><th>By</th><th>Message</th><th></th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </section>
-      </main>
+      </div>
+    </main>
     </div>
   </div>
 
