@@ -8,12 +8,13 @@ const { verifyWebhookSignature } = require('./linkup');
 const { hashPassword, verifyPassword, validateName, validatePassword, validateRole } = require('./users');
 const { parseCompanyInput, lookupResponse } = require('./companies');
 const { createMcpTokens, createMcpHandler } = require('./mcp');
+const { createWebsiteReader, websiteToContext } = require('./website');
 
 /**
  * Builds the Express app. getCtx() returns { db, linkup, outreach } (created once per process/cold start).
  * config: { users, appPassword, sessionSecret, cronSecret }
  */
-function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret, serveStatic = true, platformAdmins, mailer = createMailer(), appUrl = '' }) {
+function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret, serveStatic = true, platformAdmins, mailer = createMailer(), appUrl = '', websiteReader = createWebsiteReader() }) {
   const adminNames = (platformAdmins || users.slice(0, 1).map((u) => u.name)).map((n) => String(n).toLowerCase());
   const isPlatformAdminName = (name) => adminNames.includes(String(name || '').toLowerCase());
   const app = express();
@@ -538,6 +539,13 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     else await prospects.saveDoc({ id, name: b.name, content: b.content, enabled: b.enabled }, req.user);
     res.json({ docs: await prospects.listDocs() });
   }));
+  // "Understand our offering": read the website and write a Context document from it.
+  app.post('/api/v2/context/website', requireAdmin, wrap(async (req, res) => {
+    const { prospects, ai } = await getCtx(req.tenantId);
+    const doc = await websiteToContext({ reader: websiteReader, ai, url: (req.body || {}).url });
+    const id = await prospects.saveDoc({ name: doc.name, content: doc.content, enabled: true }, req.user);
+    res.json({ id, pages: doc.pages, docs: await prospects.listDocs() });
+  }));
   app.delete('/api/v2/context/:id', requireAdmin, wrap(async (req, res) => {
     const { prospects } = await getCtx(req.tenantId);
     await prospects.deleteDoc(toId(req.params.id));
@@ -627,8 +635,17 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const source = String((req.body || {}).source || 'all');
     // First judge everything new against the Context, so the list is built on up-to-date scores.
     const scoring = await scoreBeforeBuild({ source, prospects, viewers, timeBudgetMs: 30000 });
-    const data = await today.build({ source, user: req.user });
+    const data = await today.build({ source, user: req.user, criteria: source === 'discover' ? (req.body || {}).criteria : undefined });
     res.json({ ...data, scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
+  }));
+  // Find new people: the LinkedIn search criteria (suggested by the AI from the Context, editable).
+  app.get('/api/v3/discover/criteria', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json({ criteria: await today.getCriteria() });
+  }));
+  app.post('/api/v3/discover/criteria/suggest', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json({ criteria: await today.suggestCriteria() });
   }));
   app.get('/api/v3/activity-level', wrap(async (req, res) => {
     const { prospects } = await getCtx(req.tenantId);

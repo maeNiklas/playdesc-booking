@@ -78,6 +78,7 @@
         <button data-v3-nav="task-all"><span class="sq c-sky">★</span>Work on today</button>
         <button data-v3-nav="task-viewers"><span class="sq c-purple">PV</span>Profile viewers</button>
         <button data-v3-nav="task-activity"><span class="sq c-green">AC</span>Activity</button>
+        <button data-v3-nav="task-discover"><span class="sq c-teal">FP</span>Find new people</button>
         <div class="nav-section admin-only">Sources</div>
         <button data-v3-nav="watched" class="admin-only"><span class="sq c-purple">W</span>Watched</button>
         <button data-v3-nav="newcontacts" class="admin-only"><span class="sq c-green">NC</span>New Contacts</button>
@@ -118,6 +119,11 @@
             <span class="v3-task-title">Who is talking about what we do?</span>
             <span class="muted">Watched contacts posting, commenting or reacting to things related to your Context.</span>
           </button>
+          <button class="v3-task" data-v3-task="discover">
+            <span class="sq c-teal big">🔎</span>
+            <span class="v3-task-title">Who should I reach out to next?</span>
+            <span class="muted">New people on LinkedIn who match the customers in your Context – found by search, ranked by the AI, with a connection request to each.</span>
+          </button>
         </div>
         <p class="small muted v3-foot admin-only">Built from your <a href="#" data-v3-go="context">Context</a>, <a href="#" data-v3-go="watched">watched contacts</a>, profile viewers and <a href="#" data-v3-go="newcontacts">new connections</a>. Connect LinkedIn under <a href="#" data-v3-go="linkedin">LinkedIn Setup</a> and the AI under <a href="#" data-v3-go="settings">Settings</a>.</p>
       </section>
@@ -147,6 +153,29 @@
           <div class="v3-level-ends"><span>1 · All activity counts</span><span>10 · Only very clear matches</span></div>
           <p class="muted small" id="v3-level-desc"></p>
         </div>
+        <form id="v3-discover" class="v3-discover panel" hidden>
+          <div class="v3-discover-head">
+            <div>
+              <strong>Who to search for</strong>
+              <p class="muted small" id="v3-discover-why">Suggested by the AI from your Context – change anything you like.</p>
+            </div>
+            <button type="button" class="small" id="v3-discover-suggest">Suggest from Context</button>
+          </div>
+          <div class="v3-discover-grid">
+            <label>Job titles <span class="muted small">comma separated</span><input name="titles" placeholder="Head of Sales, CEO"></label>
+            <label>Keywords in profile <span class="muted small">optional</span><input name="keywords" placeholder="SaaS"></label>
+            <label>Industry <span class="muted small">optional</span><input name="industries" placeholder="Software Development"></label>
+            <label>Location <span class="muted small">optional</span><input name="locations" placeholder="Sweden"></label>
+            <label>Network
+              <select name="network">
+                <option value="S">2nd-degree connections (people your contacts know)</option>
+                <option value="O">3rd-degree and beyond</option>
+                <option value="SO">Everyone not connected yet</option>
+              </select>
+            </label>
+          </div>
+          <div class="row"><button type="submit" class="primary" id="v3-discover-go">Search LinkedIn</button><span class="muted small">Searches from your LinkedIn account. People you're already connected to or wrote to recently are left out.</span></div>
+        </form>
         <div id="v3-notice" class="notice"></div>
         <div id="v3-bulk" class="v3-bulk" hidden>
           <button id="v3-write-all" class="primary">Write messages</button>
@@ -214,6 +243,17 @@
               <button id="cx-new" class="primary">+ New document</button>
             </div>
           </div>
+          <form id="cx-site" class="panel cx-site">
+            <div>
+              <strong>Start from your website</strong>
+              <p class="muted small">We read your home page and the pages about what you offer, and the AI writes a Context document: your offer, ideal customers, buyer roles, problems you solve, proof points and tone. You can edit it afterwards.</p>
+            </div>
+            <div class="cx-site-row">
+              <input name="url" id="cx-site-url" placeholder="yourcompany.com" autocomplete="url" inputmode="url">
+              <button type="submit" class="primary" id="cx-site-go">Understand our offering</button>
+            </div>
+            <p class="small" id="cx-site-status" hidden></p>
+          </form>
           <div id="cx-list" class="cx-list"></div>
         </section>
 

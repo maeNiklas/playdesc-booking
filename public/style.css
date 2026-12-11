@@ -554,3 +554,18 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 @media (max-width: 700px) {
   #ad-detail table.grid, #mcp-list table.grid { display: block; overflow-x: auto; max-width: 100%; }
 }
+
+/* Find new people: search criteria */
+.v3-discover { padding: 12px 14px; margin-bottom: 14px; }
+.v3-discover-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.v3-discover-head p { margin: 2px 0 0; }
+.v3-discover-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 12px; margin-top: 8px; }
+.v3-discover-grid label { margin: 6px 0 0; font-size: 13px; }
+.v3-discover .row { align-items: center; flex-wrap: wrap; }
+
+/* Context from the website */
+.cx-site { padding: 12px 14px; margin-bottom: 14px; }
+.cx-site p { margin: 2px 0 8px; }
+.cx-site-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.cx-site-row input { flex: 1 1 220px; min-width: 0; }
+@media (max-width: 600px) { .v3-discover-head { flex-direction: column; } }

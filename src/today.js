@@ -9,7 +9,32 @@ const { httpError } = require('./outreach');
 const { normalizeLinkedinUrl } = require('./csv');
 const { fitInviteNote, languageInstruction, TEXT_SCHEMA, MESSAGE_MAX } = require('./prospects');
 
-const SOURCES = ['all', 'activity', 'viewers'];
+const SOURCES = ['all', 'activity', 'viewers', 'discover'];
+const SEARCH_RESULTS = 25; // per search
+const MAX_SEARCHES = 6;
+
+const CRITERIA_SCHEMA = {
+  type: 'object',
+  properties: {
+    titles: { type: 'array', items: { type: 'string' } },
+    keywords: { type: 'array', items: { type: 'string' } },
+    industries: { type: 'array', items: { type: 'string' } },
+    locations: { type: 'array', items: { type: 'string' } },
+    explanation: { type: 'string' },
+  },
+  required: ['titles', 'keywords', 'industries', 'locations', 'explanation'],
+  additionalProperties: false,
+};
+const listOf = (v, max, len = 80) => (Array.isArray(v) ? v : String(v || '').split(','))
+  .map((x) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, len)).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).slice(0, max);
+/** Cleans search criteria from the user or the AI. */
+function cleanCriteria(c = {}) {
+  return {
+    titles: listOf(c.titles, 8), keywords: listOf(c.keywords, 6), industries: listOf(c.industries, 4), locations: listOf(c.locations, 4),
+    network: ['S', 'O', 'SO'].includes(c.network) ? c.network : 'S',
+    explanation: String(c.explanation || '').slice(0, 600),
+  };
+}
 const MAX_CANDIDATES = 50; // sent to the AI for ranking
 const MIN_PICKS = 10;
 const MAX_PICKS = 20;
@@ -152,10 +177,89 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return out;
   }
 
+  // ---------- Find new people (LinkedIn search from the Context) ----------
+  async function getCriteria() {
+    const row = await db.get("SELECT value FROM settings WHERE key = 'discover_criteria'");
+    try { return row ? cleanCriteria(JSON.parse(row.value)) : null; } catch { return null; }
+  }
+  async function saveCriteria(c) {
+    const clean = cleanCriteria(c);
+    await db.run(`INSERT INTO settings (key, value) VALUES ('discover_criteria', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(clean)]);
+    return clean;
+  }
+  /** The AI reads the Context and suggests who to search for on LinkedIn. */
+  async function suggestCriteria() {
+    const context = await contextText();
+    if (!context) throw httpError(400, 'Add a Context first (your website or a document) – the search is based on who you sell to.');
+    const r = await ai.generateJSON({
+      system: [
+        'You help a B2B company find new prospects on LinkedIn. From the company\'s context documents, decide who to search for.',
+        'titles: 3–6 job titles of the people who buy, decide or strongly influence the purchase (as people write them on LinkedIn, in the language most used in the target market; short, e.g. "Head of Sales", "CFO").',
+        'keywords: 0–3 short words that should appear in the right people\'s profiles (e.g. an industry term). Leave empty if titles are enough.',
+        'industries: 0–3 industries of the ideal customers. locations: 0–2 countries or cities where the ideal customers are (from the context; empty if not stated).',
+        'explanation: one or two sentences on why these people fit.',
+        '',
+        '<context>', context, '</context>',
+      ].join('\n'),
+      prompt: 'Return the search criteria.',
+      schema: CRITERIA_SCHEMA, name: 'prospect_search',
+      mockResult: () => ({ titles: ['Head of Sales', 'CEO'], keywords: [], industries: ['Software Development'], locations: ['Sweden'], explanation: 'The people who own revenue at B2B companies.' }),
+    });
+    return saveCriteria({ ...r.data, network: (await getCriteria())?.network });
+  }
+  /** Runs LinkedIn searches from the main account and returns new people as candidates. */
+  async function searchCandidates(criteria) {
+    const c = cleanCriteria(criteria);
+    if (!c.titles.length && !c.keywords.length) throw httpError(400, 'Add at least one job title or keyword to search for.');
+    const accounts = await listAccounts();
+    if (!accounts.length) throw httpError(400, 'Connect a LinkedIn account first (LinkedIn Setup).');
+    const from = accounts[0];
+    const queries = (c.titles.length ? c.titles : ['']).slice(0, MAX_SEARCHES).map((title) => {
+      const params = { count: SEARCH_RESULTS, limit: SEARCH_RESULTS };
+      if (title) params.title = title;
+      if (c.keywords.length) params.keyword = c.keywords.join(' ');
+      if (c.locations[0]) params.location = c.locations[0];
+      if (c.industries[0]) params.industry = c.industries[0];
+      if (c.network !== 'SO') params.network = c.network;
+      return { title, params };
+    });
+    const people = new Map();
+    const errors = [];
+    for (const q of queries) {
+      let found;
+      try { found = await linkup.searchPeopleFor(from.id, q.params); } catch (err) { errors.push(err.message); continue; }
+      for (const p of found || []) {
+        const key = keyOf(p.profile_url);
+        if (!key || people.has(key) || /^1st|first/i.test(String(p.connection_level || ''))) continue;
+        const headline = p.job_title || p.headline || '';
+        const company = (/\b(?:at|på|@)\s+(.+)$/i.exec(headline) || [])[1] || '';
+        people.set(key, { key, profile_url: key, name: p.name || '', headline, picture: p.profile_picture || '', company: clip(company, 120),
+          rank: 40, latest: new Date().toISOString(),
+          signals: [{ type: 'search', score: null, at: new Date().toISOString(), title: `Found by searching LinkedIn for “${q.title || c.keywords.join(' ')}”${c.locations[0] ? ` in ${c.locations[0]}` : ''}`,
+            text: [headline, p.location].filter(Boolean).join(' · '), reason: p.connection_level ? `${p.connection_level} connection` : null }] });
+      }
+    }
+    if (!people.size && errors.length) throw httpError(502, `The LinkedIn search failed: ${errors[0]}`);
+    // Leave out people already connected to one of our accounts, written to recently or dismissed.
+    const keys = [...people.keys()];
+    if (keys.length) {
+      const known = await db.all('SELECT DISTINCT profile_url AS k FROM linkedin_connections WHERE profile_url = ANY($1::text[])', [keys]);
+      const recent = await db.all(`SELECT DISTINCT person_key AS k FROM prospect_messages WHERE status IN ('sent', 'sending')
+          AND COALESCE(sent_at, created_at) > now() - interval '${RECENTLY_CONTACTED_DAYS} days' AND person_key = ANY($1::text[])`, [keys]);
+      const dismissed = await db.all('SELECT person_key AS k FROM today_dismissed WHERE until > now() AND person_key = ANY($1::text[])', [keys]);
+      for (const r of [...known, ...recent, ...dismissed]) people.delete(r.k);
+    }
+    return [...people.values()].filter((p) => p.name).slice(0, MAX_CANDIDATES);
+  }
+
   // ---------- Build a list ----------
-  async function build({ source = 'all', user }) {
+  async function build({ source = 'all', user, criteria }) {
     if (!SOURCES.includes(source)) throw httpError(400, 'Unknown list type.');
-    const candidates = await collect(source);
+    let candidates;
+    if (source === 'discover') {
+      const c = criteria ? await saveCriteria(criteria) : (await getCriteria()) || await suggestCriteria();
+      candidates = await searchCandidates(c);
+    } else candidates = await collect(source);
     const connected = await connectedAccounts(candidates.map((c) => c.key));
     let picks;
     let provider = null;
@@ -166,7 +270,9 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       const system = [
         'You are a sales assistant for a B2B company. Every day you pick the people the user should work on today on LinkedIn.',
         'You get the company\'s context documents (what it sells, to whom, how) and a list of candidates with every signal we have about them: their LinkedIn activity, visits to our profiles, new connections. Each signal may have an earlier AI relevance score (0–100).',
-        `Pick the ${want} people most worth contacting today (fewer if fewer are genuinely worth it). Prefer: strong fit with the ideal customer and buyer roles in the context, fresh and specific signals, several signals on the same person, and people we are already connected to (easier to reach).`,
+        source === 'discover'
+          ? `These candidates were found by a LinkedIn search and have no other signals. Pick the ${want} who best fit the ideal customer and buyer roles in the context, judged on their role, seniority and company (fewer if fewer genuinely fit – leave out anyone who does not fit). "why" must say what in their role or company fits.`
+          : `Pick the ${want} people most worth contacting today (fewer if fewer are genuinely worth it). Prefer: strong fit with the ideal customer and buyer roles in the context, fresh and specific signals, several signals on the same person, and people we are already connected to (easier to reach).`,
         'For each pick give: priority (0–100), "why" – one or two concrete sentences on why to contact them now, naming the actual signal – and "approach": a short suggestion for how to open the conversation.',
         'Base everything only on the information given; do not invent facts.',
         languageInstruction(cfg.language),
@@ -502,7 +608,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return publicResearch(row);
   }
 
-  return { build, latest, get, dismiss, generate, collect, research, researchStatus, SOURCES };
+  return { build, latest, get, dismiss, generate, collect, research, researchStatus, getCriteria, saveCriteria, suggestCriteria, searchCandidates, SOURCES };
 }
 
 const RESEARCH_FRESH_DAYS = 30;

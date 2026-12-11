@@ -294,6 +294,14 @@ function createMockClient({ log = console.log } = {}) {
       return { name: slug, websiteUrl: slug.endsWith('-group') ? `https://${slug}.com` : `https://www.${slug}.se/` };
     },
     async searchPeopleFor(forAccountId, params) {
+      if (params.title && !params.company_url && !params.company_name) {
+        const slug = String(params.title).toLowerCase().replace(/[^a-z]+/g, '-');
+        return [
+          { name: `Anna ${params.title}`, job_title: `${params.title} at Nordbyte AB`, connection_level: '2nd degree', location: params.location || 'Stockholm', profile_url: `https://www.linkedin.com/in/anna-${slug}` },
+          { name: `Erik ${params.title}`, job_title: `${params.title} at Greenline`, connection_level: '3rd+ degree', location: params.location || 'Malmö', profile_url: `https://www.linkedin.com/in/erik-${slug}` },
+          { name: 'Already Connected', job_title: `${params.title} at Old Friend AB`, connection_level: '1st degree', location: 'Stockholm', profile_url: 'https://www.linkedin.com/in/already-connected' },
+        ];
+      }
       const company = params.company_url ? params.company_url.split('/company/')[1].replace(/\/$/, '') : params.company_name;
       if (/missing|none/i.test(company)) return [];
       return [
