@@ -489,3 +489,6 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 #v3-pages { padding: 0; max-width: none; }
 #v3-pages > section { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
 @media (max-width: 640px) { #v3-pages > section { padding: 14px; } }
+
+/* Company match is not part of Version 3 */
+#v3-pages .v2-only { display: none; }

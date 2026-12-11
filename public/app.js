@@ -927,10 +927,9 @@ $('#pr-search').addEventListener('input', renderProspects);
 
 // ---------------- Version 3: tasks ----------------
 const V3_TASKS = {
-  all: { title: 'Who should I work on today?', empty: 'Nobody stands out right now. Add Context, watch more contacts or send in companies with signals – then try again.' },
+  all: { title: 'Who should I work on today?', empty: 'Nobody stands out right now. Add Context or watch more contacts – then try again.' },
   viewers: { title: 'Who viewed my profile?', empty: 'No relevant profile viewers in the last 30 days (only viewers the AI scored 40+ are included).' },
   activity: { title: 'Who is talking about what we do?', empty: 'No watched contact has done anything related to your Context in the last 30 days.' },
-  companies: { title: 'Who works at companies with fresh signals?', empty: 'No connections at companies with signals in the last 30 days.' },
 };
 const v3 = { task: null, data: null, open: {}, building: false, writing: false };
 function showV3() {
@@ -959,7 +958,6 @@ function v3Home() {
 // Version 2 (same code, same data), moved into Version 3 while it is open and moved back for Version 2.
 const V3_PAGES = {
   watched: { section: 'v2tab-watched', load: () => loadWatched() },
-  companies: { section: 'v2tab-companies', load: () => loadCompanies() },
   newcontacts: { section: 'v2tab-newcontacts', load: () => openNewContacts() },
   context: { section: 'v2tab-context', load: () => loadContext() },
   linkedin: { section: 'v2tab-linkedin', load: () => loadLinkedinAccounts() },
@@ -1027,7 +1025,7 @@ async function buildV3List() {
   $('#v3-bulk').hidden = true;
   setV3Step(1);
   $('#v3-sub').textContent = '';
-  $('#v3-list').innerHTML = `<div class="v3-thinking"><span class="spinner"></span><div><strong>Going through everything we know…</strong><div class="muted small">Activity from watched contacts, profile viewers, company signals and new connections – and picking the people most worth your time. This takes up to a minute.</div></div></div>`;
+  $('#v3-list').innerHTML = `<div class="v3-thinking"><span class="spinner"></span><div><strong>Going through everything we know…</strong><div class="muted small">Activity from watched contacts, profile viewers and new connections – and picking the people most worth your time. This takes up to a minute.</div></div></div>`;
   try {
     const d = await api('/v3/today/build', { body: { source: task } });
     if (v3.task === task) { v3.data = d; renderV3(); }

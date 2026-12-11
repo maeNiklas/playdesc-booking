@@ -1,7 +1,7 @@
 // Version 3: "Who should I work on today?"
 //
 // Gathers every signal the app has about people – watched contacts' activity, profile viewers, people at
-// companies with signals and new connections – merges them per person, lets AI pick the 10–20 most
+// and new connections – merges them per person, lets AI pick the 10–20 most
 // worthwhile people right now (with a reason), and writes a LinkedIn message per person that uses the
 // Context and everything known about the recipient (profile, signals, earlier messages, conversation).
 
@@ -9,7 +9,7 @@ const { httpError } = require('./outreach');
 const { normalizeLinkedinUrl } = require('./csv');
 const { fitInviteNote, languageInstruction, TEXT_SCHEMA, MESSAGE_MAX } = require('./prospects');
 
-const SOURCES = ['all', 'activity', 'viewers', 'companies'];
+const SOURCES = ['all', 'activity', 'viewers'];
 const MAX_CANDIDATES = 50; // sent to the AI for ranking
 const MIN_PICKS = 10;
 const MAX_PICKS = 20;
@@ -91,20 +91,6 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, log = c
           text: [v.current_title, v.current_company].filter(Boolean).join(' at '), reason: v.reason, angle: v.angle });
       }
     }
-    if (want('companies')) {
-      const rows = await db.all(`SELECT ps.score, ps.reason, ps.angle, l.id AS lookup_id, COALESCE(l.resolved_name, l.company_name, l.domain) AS company,
-          m.name, m.headline, m.profile_url, m.profile_picture, COALESCE(l.last_received_at, l.received_at) AS at,
-          (SELECT text FROM company_signals cs WHERE cs.lookup_id = l.id ORDER BY received_at DESC, id DESC LIMIT 1) AS signal
-        FROM prospect_scores ps JOIN company_lookups l ON l.id = ps.lookup_id
-        JOIN company_lookup_matches m ON m.lookup_id = l.id AND lower(trim(COALESCE(NULLIF(m.profile_url, ''), m.name))) = ps.person_key
-        WHERE ps.score >= 50 AND COALESCE(l.last_received_at, l.received_at) > now() - interval '30 days'
-        ORDER BY ps.score DESC LIMIT 300`);
-      for (const c of rows) {
-        const p = person(c.profile_url, { name: c.name, headline: c.headline, picture: c.profile_picture, company: c.company });
-        if (!p || p.signals.some((x) => x.type === 'company' && x.lookup_id === c.lookup_id)) continue;
-        p.signals.push({ type: 'company', score: c.score, at: c.at, lookup_id: c.lookup_id, title: `Signal at ${c.company}`, text: clip(c.signal, 400), reason: c.reason, angle: c.angle });
-      }
-    }
     if (source === 'all') {
       const rows = await db.all(`SELECT * FROM linkedin_connections WHERE NOT baseline AND detected_at > now() - interval '14 days' ORDER BY detected_at DESC LIMIT 100`);
       for (const c of rows) {
@@ -158,7 +144,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, log = c
       const want = Math.min(MAX_PICKS, Math.max(Math.min(MIN_PICKS, candidates.length), Math.round(candidates.length / 2)));
       const system = [
         'You are a sales assistant for a B2B company. Every day you pick the people the user should work on today on LinkedIn.',
-        'You get the company\'s context documents (what it sells, to whom, how) and a list of candidates with every signal we have about them: their LinkedIn activity, visits to our profiles, signals at their company, new connections. Each signal may have an earlier AI relevance score (0–100).',
+        'You get the company\'s context documents (what it sells, to whom, how) and a list of candidates with every signal we have about them: their LinkedIn activity, visits to our profiles, new connections. Each signal may have an earlier AI relevance score (0–100).',
         `Pick the ${want} people most worth contacting today (fewer if fewer are genuinely worth it). Prefer: strong fit with the ideal customer and buyer roles in the context, fresh and specific signals, several signals on the same person, and people we are already connected to (easier to reach).`,
         'For each pick give: priority (0–100), "why" – one or two concrete sentences on why to contact them now, naming the actual signal – and "approach": a short suggestion for how to open the conversation.',
         'Base everything only on the information given; do not invent facts.',
@@ -301,7 +287,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, log = c
     const system = [
       'You write LinkedIn outreach on behalf of a person at a B2B company. Use the context documents for what the company does, who it helps, and its tone of voice.',
       mode === 'message'
-        ? 'Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Open with the most relevant concrete thing we know about them right now (their activity, a signal at their company, their role), connect it to how the sender\'s company can help, and end with one low-friction question. No subject line.'
+        ? 'Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Open with the most relevant concrete thing we know about them right now (their activity, their role), connect it to how the sender\'s company can help, and end with one low-friction question. No subject line.'
         : 'Write the note for a LinkedIn connection request. At most 280 characters. Give a genuine, specific reason to connect based on what we know about them. No sales pitch, no links.',
       'If there is an earlier conversation, continue it naturally – do not repeat what was already said and do not introduce yourself again.',
       viewedSender

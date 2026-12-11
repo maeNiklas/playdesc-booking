@@ -58,7 +58,6 @@ test('signals are merged per person; low scores and recently contacted people ar
   assert.deepEqual(c.map((x) => x.name), ['Karin Ström', 'Eva Berg']);
   assert.deepEqual(c[0].signals.map((s) => s.type).sort(), ['activity', 'viewer']);
   assert.deepEqual((await svc.collect('viewers')).map((x) => x.name), ['Karin Ström']);
-  assert.deepEqual((await svc.collect('companies')).length, 0);
 });
 
 test('AI picks and explains who to work on; the list is kept for the day', async () => {

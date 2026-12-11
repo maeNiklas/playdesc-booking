@@ -68,7 +68,6 @@
       <button data-v3-page="home" class="active">Tasks</button>
       <span class="v3-nav-sep">Sources</span>
       <button data-v3-page="watched">Watched contacts</button>
-      <button data-v3-page="companies">Company match</button>
       <button data-v3-page="newcontacts">New Contacts</button>
       <span class="v3-nav-sep">Setup</span>
       <button data-v3-page="context">Context</button>
@@ -96,13 +95,8 @@
             <span class="v3-task-title">Who is talking about what we do?</span>
             <span class="muted">Watched contacts posting, commenting or reacting to things related to your Context.</span>
           </button>
-          <button class="v3-task" data-v3-task="companies">
-            <span class="sq c-teal big">⚡</span>
-            <span class="v3-task-title">Who works at companies with fresh signals?</span>
-            <span class="muted">Your connections at companies that just sent a signal.</span>
-          </button>
         </div>
-        <p class="small muted v3-foot admin-only">Built from your <a href="#" data-v3-go="context">Context</a>, <a href="#" data-v3-go="watched">watched contacts</a>, profile viewers, <a href="#" data-v3-go="companies">company signals</a> and <a href="#" data-v3-go="newcontacts">new connections</a>. Connect LinkedIn under <a href="#" data-v3-go="linkedin">LinkedIn Setup</a> and the AI under <a href="#" data-v3-go="settings">Settings</a>.</p>
+        <p class="small muted v3-foot admin-only">Built from your <a href="#" data-v3-go="context">Context</a>, <a href="#" data-v3-go="watched">watched contacts</a>, profile viewers and <a href="#" data-v3-go="newcontacts">new connections</a>. Connect LinkedIn under <a href="#" data-v3-go="linkedin">LinkedIn Setup</a> and the AI under <a href="#" data-v3-go="settings">Settings</a>.</p>
       </section>
 
       <section id="v3-task" hidden>
@@ -288,7 +282,7 @@
                 </select>
               </label>
             </div>
-            <div class="panel">
+            <div class="panel v2-only">
               <h2>Company match webhook</h2>
               <p class="small muted">Send a <code>POST</code> request with JSON to the URL below – e.g. from Zapier, Make, n8n or your CRM. The response contains the contacts right away.</p>
               <div class="secret-box"><input readonly id="fm-url"><button type="button" id="fm-copy">Copy</button></div>
