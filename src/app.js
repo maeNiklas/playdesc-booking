@@ -37,6 +37,14 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const secret = (await db.get("SELECT value FROM settings WHERE key = 'webhook_secret'"))?.value;
     if (!verifyWebhookSignature(secret, req.headers, raw)) return res.status(401).json({ error: 'Invalid signature' });
     const ev = payload.event || {};
+    // A new LinkedIn message: read the account's inbox (only what moved since the last sync).
+    if ((ev.type === 'message' || /message_received/.test(payload.event_type || payload.type || '')) && payload.account_id) {
+      if (ev.direction === 'outbound') return res.json({ ignored: 'outbound message' });
+      const { inbox, connections } = await getCtx(owner ? owner.id : 1);
+      const acc = (await connections.linkedinAccounts()).find((a) => a.id === payload.account_id) || { id: payload.account_id, name: payload.account_name || payload.account_id };
+      try { return res.json({ inbox: await inbox.syncAccount(acc) }); }
+      catch (err) { console.error('Inbox sync from webhook:', err.message); return res.json({ inboxError: err.message }); }
+    }
     if (ev.type !== 'accepted_invitation') return res.json({ ignored: ev.type || 'unknown' });
     const result = await outreach.handleAcceptedConnections(ev.new_connections || []);
     const ctx = await getCtx(owner ? owner.id : 1);
@@ -84,6 +92,8 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   async function sendQueued(ctx, timeBudgetMs) {
     const r = { messages: await ctx.prospects.sendScheduled({ timeBudgetMs }) };
     try { r.accepted = await ctx.outreach.deliverHeld(); } catch (err) { r.acceptedError = err.message; }
+    // Replies to the inbox (each account at most every 20 minutes – list_inbox costs credits).
+    try { r.inbox = await ctx.inbox.sync({ ifStale: true, timeBudgetMs: 10000 }); } catch (err) { r.inboxError = err.message; }
     return r;
   }
 
@@ -750,6 +760,42 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.get('/api/v3/scheduled', wrap(async (req, res) => {
     const { prospects } = await getCtx(req.tenantId);
     res.json({ messages: await prospects.scheduledList() });
+  }));
+
+  // ---------- Cool down (contacted, waiting for something new) and the inbox (replies) ----------
+  app.get('/api/v3/cooldown', wrap(async (req, res) => {
+    const { inbox } = await getCtx(req.tenantId);
+    res.json(await inbox.cooldownList());
+  }));
+  app.post('/api/v3/cooldown/release', wrap(async (req, res) => {
+    const { inbox } = await getCtx(req.tenantId);
+    await inbox.release((req.body || {}).key);
+    res.json({ ok: true });
+  }));
+  app.get('/api/v3/inbox', wrap(async (req, res) => {
+    const { inbox } = await getCtx(req.tenantId);
+    let syncError = null;
+    // Opening the inbox reads new replies, at most every other minute.
+    if (req.query.sync) { try { const r = await inbox.sync({ ifStale: true, minMinutes: 2 }); if (r.errors.length) syncError = r.errors[0]; } catch (err) { syncError = err.message; } }
+    const filter = ['outreach', 'all', 'archived'].includes(req.query.filter) ? req.query.filter : 'outreach';
+    res.json({ ...(await inbox.list({ filter })), syncError });
+  }));
+  app.post('/api/v3/inbox/sync', wrap(async (req, res) => {
+    const { inbox } = await getCtx(req.tenantId);
+    res.json(await inbox.sync({ timeBudgetMs: 40000 }));
+  }));
+  app.get('/api/v3/inbox/:id', wrap(async (req, res) => {
+    const { inbox } = await getCtx(req.tenantId);
+    res.json(await inbox.thread(toId(req.params.id)));
+  }));
+  app.post('/api/v3/inbox/:id/reply', wrap(async (req, res) => {
+    const { inbox } = await getCtx(req.tenantId);
+    res.json(await inbox.reply(toId(req.params.id), { text: (req.body || {}).text, user: req.user }));
+  }));
+  app.post('/api/v3/inbox/:id/archive', wrap(async (req, res) => {
+    const { inbox } = await getCtx(req.tenantId);
+    await inbox.setArchived(toId(req.params.id), (req.body || {}).archived !== false);
+    res.json({ ok: true });
   }));
 
   // ---------- LinkedIn's sending limits and usage per account (home page) ----------

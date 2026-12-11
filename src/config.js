@@ -15,6 +15,7 @@ const { createAiService } = require('./ai');
 const { createProspectsService } = require('./prospects');
 const { createScheduleService } = require('./schedule');
 const { createLimitsService } = require('./limits');
+const { createInboxService } = require('./inbox');
 const { createViewersService } = require('./viewers');
 const { createTodayService } = require('./today');
 const { createLinkedinConnectService } = require('./linkedinConnect');
@@ -75,7 +76,7 @@ function createUnconfiguredClient(missing, message) {
     e.status = 503;
     throw e;
   };
-  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, getFeed: fail, checkConnectionFor: fail, sendMessageFor: fail, inviteFor: fail, getConversationFor: fail, searchPeopleFor: fail, searchCompanies: fail, getCompany: fail, getProfilePosts: fail, getProfileComments: fail, getProfileReactions: fail, searchPeople: fail, createWebhook: fail, getViewers: fail, getProfile: fail, getMe: fail };
+  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, getFeed: fail, checkConnectionFor: fail, sendMessageFor: fail, inviteFor: fail, getConversationFor: fail, searchPeopleFor: fail, searchCompanies: fail, getCompany: fail, getProfilePosts: fail, getProfileComments: fail, getProfileReactions: fail, searchPeople: fail, createWebhook: fail, getViewers: fail, getProfile: fail, getMe: fail, listInbox: fail };
 }
 
 /**
@@ -163,14 +164,15 @@ function makeContextFactory(config) {
     const limits = createLimitsService({ db, linkup, schedule, listAccounts: () => connections.linkedinAccounts() });
     const noteMax = (accountId) => limits.noteMax(accountId);
     const prospects = createProspectsService({ db, linkup, ai, schedule, noteMax, listAccounts: () => connections.linkedinAccounts() });
+    const inbox = createInboxService({ db, linkup, prospects, listAccounts: () => connections.linkedinAccounts() });
     const viewers = createViewersService({ db, linkup, ai, noteMax, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
     const linkedin = createLinkedinConnectService({
       db, client: keyClient(t, tenants), tenants, tenant: async () => (await tenants.get(t.id, { fresh: true })) || t,
       defaultAccountId: t.id === 1 ? config.accountId || null : null,
     });
     const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts(),
-      activityMinScore: () => prospects.activityMinScore(), noteMax });
-    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits };
+      activityMinScore: () => prospects.activityMinScore(), noteMax, excludedKeys: (keys) => inbox.excludedKeys(keys) });
+    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits, inbox };
   }
 
   async function getCtx(tenantId = 1) {

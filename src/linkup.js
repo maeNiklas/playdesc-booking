@@ -199,6 +199,14 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
         throw err;
       }
     },
+    /** Inbox conversations, newest first. With `since` (ms) only conversations that moved since then. 1 credit per 10. */
+    async listInbox(forAccountId, { count = 25, since, cursor } = {}) {
+      const params = { count };
+      if (since) params.since = Math.floor(since);
+      if (cursor) params.cursor = cursor;
+      const data = await call('messages', null, null, { account_id: forAccountId, action: 'list_inbox', params });
+      return { conversations: data.conversations || [], nextCursor: data.next_cursor || null, truncated: !!data.truncated };
+    },
     async searchPeople({ firstName, lastName, company, limit = 5 }) {
       const params = { limit };
       if (firstName) params.first_name = firstName;
@@ -207,9 +215,9 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
       const data = await call('profiles', 'search_people', params);
       return data.profiles || [];
     },
-    /** Registers a webhook that posts "accepted_invitation" to url. Returns { webhook_id, secret }. */
+    /** Registers a webhook that posts "accepted_invitation" and "message_received" to url. Returns { webhook_id, secret }. */
     async createWebhook(url) {
-      return call('webhooks', null, null, { account_id: accountId, url, events: ['accepted_invitation'], enable_signature: true });
+      return call('webhooks', null, null, { account_id: accountId, url, events: ['accepted_invitation', 'message_received'], enable_signature: true });
     },
   };
 }
@@ -244,11 +252,17 @@ function createMockClient({ log = console.log } = {}) {
       created_at: '2026-10-01T10:00:00Z', updated_at: '2026-11-20T09:00:00Z', sales_nav: { connected: true }, recruiter: { connected: false }, proxy: { mode: 'managed' } },
   ];
   const mockLinks = new Map();
+  const mockReplies = {};
+  const mockReply = (forAccountId, url, text) => {
+    if (!/reply/i.test(url) || mockReplies[url]) return; // they answer once
+    const name = (url.split('/in/')[1] || 'Contact').split(/[-_]/).filter((x) => !/^(reply|\d+)$/i.test(x)).map((x) => x[0].toUpperCase() + x.slice(1)).join(' ') || 'Contact';
+    mockReplies[url] = { account: forAccountId, name, sent: text, text: 'Thanks for reaching out! Tell me more – how does it work?', time: Date.now() + 2000 };
+  };
   return {
     mock: true,
     async checkConnectionFor(forAccountId, url) { return this.checkConnection(url); },
-    async sendMessageFor(forAccountId, url, text) { log(`[MOCK] Message from ${forAccountId}`); return this.sendMessage(url, text); },
-    async inviteFor(forAccountId, url, message) { log(`[MOCK] Connection request from ${forAccountId}`); return this.invite(url, message); },
+    async sendMessageFor(forAccountId, url, text) { log(`[MOCK] Message from ${forAccountId}`); mockReply(forAccountId, url, text); return this.sendMessage(url, text); },
+    async inviteFor(forAccountId, url, message) { log(`[MOCK] Connection request from ${forAccountId}`); mockReply(forAccountId, url, message); return this.invite(url, message); },
     async checkConnection(url) {
       if (/connected/i.test(url) || accepted.has(url)) return { status: 'connected' };
       if (invited.has(url)) {
@@ -409,7 +423,24 @@ function createMockClient({ log = console.log } = {}) {
       return l.success_url || null;
     },
     async getConversationFor(forAccountId, url) { return this.getConversation(url); },
+    /** Test mode: a reply arrives from everyone who got a message or accepted an invitation (URL with "reply" replies at once). */
+    async listInbox(forAccountId, { since } = {}) {
+      const conversations = Object.entries(mockReplies).filter(([, r]) => r.account === forAccountId && (!since || r.time > since)).map(([url, r]) => ({
+        conversation_id: `urn:li:msg_conversation:mock-${url.split('/in/')[1] || url.length}`,
+        participant: { name: r.name, headline: 'Head of Sales', profile_url: url, profile_picture: '' },
+        last_message: { text: r.text, time: r.time, sender: { name: r.name, profile_url: url, is_me: false } },
+        unread: 1, type: 'normal',
+      }));
+      return { conversations, nextCursor: null, truncated: false };
+    },
     async getConversation(url) {
+      const r = mockReplies[url];
+      if (r) {
+        return { messages: [
+          { text: r.text, timestamp: r.time, sender: r.name, sender_info: { is_me: false }, attachments: [] },
+          { text: r.sent || 'Hi! Would be great to connect.', timestamp: r.time - 3600e3, sender: 'You', sender_info: { is_me: true }, attachments: [] },
+        ], nextCursor: null, total: 2 };
+      }
       if (!/connected/i.test(url) && !accepted.has(url)) return { messages: [], nextCursor: null, total: 0 };
       const now = mockStartedAt; // fixed so the same mock post gets the same id every time
       return {

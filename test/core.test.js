@@ -199,7 +199,7 @@ test('the LinkupAPI client sends the right requests', async () => {
   assert.deepEqual(sent[1].body.params, { profile_url: 'u', message_text: 'hej' });
   await c.createWebhook('https://app/api/webhooks/linkup');
   assert.equal(sent[2].url, 'https://api.linkupapi.com/v2/webhooks');
-  assert.deepEqual(sent[2].body, { account_id: 'acc', url: 'https://app/api/webhooks/linkup', events: ['accepted_invitation'], enable_signature: true });
+  assert.deepEqual(sent[2].body, { account_id: 'acc', url: 'https://app/api/webhooks/linkup', events: ['accepted_invitation', 'message_received'], enable_signature: true });
 });
 
 test('LinkupAPI errors with CANT_RESEND_YET are parsed', async () => {

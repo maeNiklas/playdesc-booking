@@ -329,6 +329,36 @@ const SCHEMA = `
   -- Sending schedule: when a message written outside the sending hours goes out (status = scheduled)
   ALTER TABLE prospect_messages ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ;
 
+  -- Inbox: LinkedIn conversations (one row per account + conversation), kept up to date from list_inbox
+  CREATE TABLE IF NOT EXISTS inbox_threads (
+    id SERIAL PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    account_name TEXT NOT NULL DEFAULT '',
+    conversation_id TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    headline TEXT NOT NULL DEFAULT '',
+    profile_url TEXT,
+    picture TEXT NOT NULL DEFAULT '',
+    last_text TEXT NOT NULL DEFAULT '',
+    last_at TIMESTAMPTZ,
+    last_from_me BOOLEAN NOT NULL DEFAULT false,
+    last_inbound_at TIMESTAMPTZ,
+    unread BOOLEAN NOT NULL DEFAULT false,
+    archived BOOLEAN NOT NULL DEFAULT false,
+    -- person_key of the playdesc outreach the conversation belongs to (null = an ordinary conversation)
+    outreach_key TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (account_id, conversation_id)
+  );
+  CREATE INDEX IF NOT EXISTS inbox_threads_recent ON inbox_threads (last_at DESC);
+  ALTER TABLE inbox_threads ADD COLUMN IF NOT EXISTS last_inbound_text TEXT;
+  -- People taken out of cool down by hand (they may show up in the lists again)
+  CREATE TABLE IF NOT EXISTS cooldown_released (
+    person_key TEXT PRIMARY KEY,
+    released_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+
   -- Version 2: outgoing webhooks for new contacts
   CREATE TABLE IF NOT EXISTS outgoing_webhooks (
     id SERIAL PRIMARY KEY,

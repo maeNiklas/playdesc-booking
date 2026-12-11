@@ -670,7 +670,8 @@ function showV3() {
   showOnly('#v3-view');
   let page = null; let task = null;
   try { page = sessionStorage.getItem('pd_v3page'); task = sessionStorage.getItem('pd_v3task'); } catch { /* ignoreras */ }
-  if (admin && page && V3_PAGES[page]) return showV3Page(page);
+  refreshNavCounts();
+  if (page && V3_PAGES[page] && (admin || V3_PAGES[page].all)) return showV3Page(page);
   if (task && V3_TASKS[task]) { openV3Task(task); loadLimits(); } else v3Home();
 }
 function v3Home() {
@@ -743,8 +744,207 @@ async function loadLimits() {
   } catch { box.hidden = true; }
 }
 
-// Sources and configuration (admins only).
+// ---------------- Inbox (replies) and cool down (contacted, waiting) ----------------
+const ib = { filter: 'outreach', open: null, threads: [] };
+const daysAgo = (s) => {
+  if (!s) return '';
+  const d = Math.floor((Date.now() - toDate(s)) / 86400e3);
+  return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`;
+};
+function personPic(name, picture, size = 'lg') {
+  const [fn, ...rest] = (name || '?').split(' ');
+  return picture
+    ? `<img class="tl-pic${size === 'sm' ? ' sm' : ''}" src="${esc(picture)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'tl-pic'}))">`
+    : avatar(fn, rest.join(' '), size);
+}
+function setNavCount(id, n) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = n > 99 ? '99+' : String(n || '');
+  el.hidden = !n;
+}
+/** The small numbers in the sidebar: replies waiting for an answer, people in cool down. */
+async function refreshNavCounts() {
+  try { const d = await api('/v3/inbox?filter=outreach'); setNavCount('#nav-inbox-count', d.counts.needs_reply); } catch { /* not important */ }
+  try { const d = await api('/v3/cooldown'); setNavCount('#nav-cooldown-count', d.counts.waiting); } catch { /* not important */ }
+}
+
+async function openInbox() {
+  $('#ib-thread').innerHTML = '<div class="tl-empty">Choose a conversation to read it and reply.</div>';
+  ib.open = null;
+  await loadInbox({ sync: true });
+}
+async function loadInbox({ sync = false } = {}) {
+  if (!ib.threads.length) $('#ib-list').innerHTML = '<div class="tl-empty">Loading…</div>';
+  try {
+    const d = await api(`/v3/inbox?filter=${ib.filter}${sync ? '&sync=1' : ''}`);
+    ib.threads = d.threads;
+    for (const [k, n] of Object.entries({ outreach: d.counts.outreach, all: d.counts.all, archived: d.counts.archived })) {
+      const el = $(`[data-ib-n="${k}"]`);
+      if (el) el.textContent = n ? String(n) : '';
+    }
+    setNavCount('#nav-inbox-count', d.counts.needs_reply);
+    $('#ib-sub').textContent = `Replies from the people you have written to from playdesc${d.counts.needs_reply ? ` · ${d.counts.needs_reply} waiting for your answer` : ''}${d.syncedAt ? ` · checked ${fmtDateTime(d.syncedAt)}` : ''}`;
+    const errs = [d.syncError, ...(d.syncErrors || [])].filter(Boolean);
+    $('#ib-notice').innerHTML = errs.length ? `<div><span class="chip bad">Error</span> Couldn't read the LinkedIn inbox: ${esc(errs[0])}</div>` : '';
+    renderInboxList();
+  } catch (err) {
+    $('#ib-list').innerHTML = `<div class="tl-empty error">Couldn't load the inbox: ${esc(err.message)}</div>`;
+  }
+}
+function renderInboxList() {
+  if (!ib.threads.length) {
+    $('#ib-list').innerHTML = `<div class="tl-empty">${ib.filter === 'archived' ? 'No conversations marked as done.'
+      : ib.filter === 'all' ? 'No conversations yet.' : 'No replies yet. When someone you have written to answers, the reply shows up here.'}</div>`;
+    return;
+  }
+  $('#ib-list').innerHTML = ib.threads.map((t) => `<button type="button" class="ib-row${t.id === ib.open ? ' active' : ''}${!t.last_from_me ? ' needs' : ''}" data-ib-open="${t.id}">
+      ${personPic(t.name, t.picture)}
+      <span class="ib-row-main">
+        <span class="ib-row-top"><strong>${esc(t.name || 'Unknown')}</strong><span class="muted small">${t.last_at ? fmtDate(t.last_at) : ''}</span></span>
+        <span class="ib-snippet">${t.last_from_me ? '<span class="muted">You: </span>' : ''}${esc(t.last_text || '')}</span>
+        <span class="ib-row-meta">${!t.last_from_me ? '<span class="chip warn">Needs reply</span>' : '<span class="chip neutral">Waiting for them</span>'}<span class="muted small">via ${esc(t.account_name || '')}</span></span>
+      </span>
+    </button>`).join('');
+  $$('[data-ib-open]').forEach((b) => b.addEventListener('click', () => openThread(Number(b.dataset.ibOpen))));
+}
+async function openThread(id) {
+  ib.open = id;
+  renderInboxList();
+  const box = $('#ib-thread');
+  box.innerHTML = '<div class="tl-empty">Loading the conversation…</div>';
+  if (window.matchMedia('(max-width: 860px)').matches) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  let d;
+  try { d = await api(`/v3/inbox/${id}`); } catch (err) { box.innerHTML = `<div class="tl-empty error">${esc(err.message)}</div>`; return; }
+  if (ib.open !== id) return;
+  const t = d.thread;
+  const row = ib.threads.find((x) => x.id === id);
+  if (row) row.unread = false;
+  const bubbles = d.messages.map((m) => `<div class="ib-msg${m.fromMe ? ' me' : ''}"><div class="ib-bubble">${esc(m.text)}</div><div class="ib-time">${m.at ? fmtDateTime(m.at) : ''}</div></div>`).join('');
+  const queued = d.queued.map((q) => `<div class="ib-msg me queued"><div class="ib-bubble">${esc(q.text)}</div><div class="ib-time"><span class="chip warn">Scheduled</span> goes out ${fmtDateTime(q.scheduled_for)} <button type="button" class="link small" data-ib-unschedule="${q.id}">Cancel</button></div></div>`).join('');
+  box.innerHTML = `<div class="ib-head">
+      ${personPic(t.name, t.picture)}
+      <div class="ib-who"><div class="pr-name">${tlLink(t.profile_url, esc(t.name || 'Unknown'))}</div><div class="pr-title">${esc(t.headline || '')}</div>
+        <div class="muted small">Conversation with ${esc(t.account_name || '')}${t.outreach ? ' · started from playdesc' : ''}</div></div>
+      <button type="button" class="small ghost" data-ib-archive="${t.id}" data-to="${t.archived ? 'false' : 'true'}">${t.archived ? 'Move back to inbox' : 'Mark as done'}</button>
+    </div>
+    ${d.error ? `<div class="notice">${esc(d.error)}</div>` : ''}
+    <div class="ib-msgs">${bubbles}${queued}</div>
+    <div class="ib-reply">
+      <textarea id="ib-text" rows="4" placeholder="Write a reply to ${esc((t.name || '').split(' ')[0] || 'them')}…" data-limit="1900"></textarea>
+      <div class="row"><span class="counter" id="ib-count"></span><button type="button" class="primary" id="ib-send">Send reply</button></div>
+      <p class="muted small">Sent from ${esc(t.account_name || 'the account')} on LinkedIn. Outside the sending schedule the reply is queued until the next sending window.</p>
+    </div>`;
+  const msgs = box.querySelector('.ib-msgs');
+  msgs.scrollTop = msgs.scrollHeight;
+  const ta = $('#ib-text');
+  const count = () => { $('#ib-count').textContent = ta.value.length ? `${ta.value.length} / 1900` : ''; $('#ib-count').classList.toggle('error', ta.value.length > 1900); };
+  ta.addEventListener('input', count);
+  $('#ib-send').addEventListener('click', async () => {
+    const btn = $('#ib-send');
+    btn.disabled = true; btn.textContent = 'Sending…';
+    try {
+      const r = await api(`/v3/inbox/${id}/reply`, { body: { text: ta.value } });
+      toast(r.scheduled ? `Reply scheduled – goes out ${r.scheduledText}` : 'Reply sent');
+      await loadInbox();
+      await openThread(id);
+    } catch (err) {
+      toast(err.message, true);
+      btn.disabled = false; btn.textContent = 'Send reply';
+    }
+  });
+  box.querySelector('[data-ib-archive]').addEventListener('click', async (e) => {
+    try {
+      await api(`/v3/inbox/${id}/archive`, { body: { archived: e.currentTarget.dataset.to === 'true' } });
+      toast(e.currentTarget.dataset.to === 'true' ? 'Marked as done' : 'Moved back to the inbox');
+      ib.open = null;
+      box.innerHTML = '<div class="tl-empty">Choose a conversation to read it and reply.</div>';
+      loadInbox();
+    } catch (err) { toast(err.message, true); }
+  });
+  box.querySelectorAll('[data-ib-unschedule]').forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/v3/messages/${b.dataset.ibUnschedule}/unschedule`, { body: {} }); await api(`/v3/messages/${b.dataset.ibUnschedule}/discard`, { body: {} }).catch(() => {}); toast('Scheduled reply cancelled'); openThread(id); }
+    catch (err) { toast(err.message, true); }
+  }));
+}
+$$('[data-ib-filter]').forEach((b) => b.addEventListener('click', () => {
+  ib.filter = b.dataset.ibFilter;
+  $$('[data-ib-filter]').forEach((x) => x.classList.toggle('active', x === b));
+  ib.threads = []; ib.open = null;
+  $('#ib-thread').innerHTML = '<div class="tl-empty">Choose a conversation to read it and reply.</div>';
+  loadInbox();
+}));
+$('#ib-sync').addEventListener('click', async () => {
+  const btn = $('#ib-sync');
+  btn.disabled = true; btn.textContent = 'Checking…';
+  try {
+    const r = await api('/v3/inbox/sync', { body: {} });
+    toast(r.errors.length ? r.errors[0] : r.replies ? `${r.replies} new ${r.replies === 1 ? 'reply' : 'replies'}` : 'No new replies', !!r.errors.length);
+    await loadInbox();
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false; btn.textContent = 'Check for replies';
+});
+
+const cd = { filter: 'waiting', data: null };
+async function loadCooldown() {
+  try {
+    cd.data = await api('/v3/cooldown');
+    for (const [k, n] of Object.entries(cd.data.counts)) { const el = $(`[data-cd-n="${k}"]`); if (el) el.textContent = n ? String(n) : ''; }
+    setNavCount('#nav-cooldown-count', cd.data.counts.waiting);
+    renderCooldown();
+  } catch (err) {
+    $('#cd-list').innerHTML = `<div class="tl-empty error">Couldn't load cool down: ${esc(err.message)}</div>`;
+  }
+}
+const CD_STATUS = {
+  waiting: (p) => (p.scheduled ? `<span class="chip warn">Scheduled</span> <span class="muted small">goes out ${fmtDateTime(p.scheduled)}</span>` : `<span class="chip neutral">Waiting</span> <span class="muted small">sent ${daysAgo(p.at)}</span>`),
+  connected: (p) => `<span class="chip ok">Connected</span> <span class="muted small">${daysAgo(p.left_at)} – now a new contact</span>`,
+  replied: (p) => `<span class="chip info">Replied</span> <span class="muted small">${daysAgo(p.left_at)}</span>`,
+  released: (p) => `<span class="chip neutral">Taken out</span> <span class="muted small">${daysAgo(p.left_at)}</span>`,
+};
+function renderCooldown() {
+  const d = cd.data;
+  const list = cd.filter === 'waiting' ? d.waiting : d.left.filter((p) => p.status === cd.filter);
+  if (!list.length) {
+    $('#cd-list').innerHTML = `<div class="tl-empty">${{
+      waiting: 'Nobody in cool down. Everyone you send a connection request or a message from playdesc ends up here.',
+      connected: 'Nobody has accepted a connection request in the last 60 days.',
+      replied: 'No replies in the last 60 days.',
+      released: 'Nobody taken out by hand in the last 60 days.',
+    }[cd.filter]}</div>`;
+    return;
+  }
+  $('#cd-list').innerHTML = `<div class="cd-list">${list.map((p) => `<article class="cd-row">
+      ${personPic(p.name, '')}
+      <div class="cd-main">
+        <div class="cd-top"><span class="pr-name">${tlLink(p.profile_url, esc(p.name || 'Unknown'))}</span>${CD_STATUS[p.status](p)}</div>
+        <div class="muted small">${p.mode === 'message' ? 'Message' : 'Connection request'} from ${esc(p.account_name || '')} · ${fmtDate(p.at)}${p.touches > 1 ? ` · ${p.touches} messages sent since ${fmtDate(p.first_at)}` : ''}</div>
+        ${p.text ? `<div class="cd-text">${esc(p.text)}</div>` : ''}
+      </div>
+      <div class="cd-actions">${p.status === 'waiting' ? `<button type="button" class="small ghost" data-cd-release="${esc(p.key)}" data-name="${esc(p.name || '')}" title="They may show up in the lists again">Take out</button>`
+        : p.status === 'replied' && p.thread_id ? `<button type="button" class="small" data-cd-thread="${p.thread_id}">Open in inbox</button>` : ''}</div>
+    </article>`).join('')}</div>`;
+  $$('[data-cd-release]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`Take ${b.dataset.name || 'this person'} out of cool down?\n\nThey may show up in the lists again (Work on today, Profile viewers, Activity, Find new people).`)) return;
+    try { await api('/v3/cooldown/release', { body: { key: b.dataset.cdRelease } }); toast('Taken out of cool down'); loadCooldown(); } catch (err) { toast(err.message, true); }
+  }));
+  $$('[data-cd-thread]').forEach((b) => b.addEventListener('click', async () => {
+    ib.filter = 'outreach';
+    $$('[data-ib-filter]').forEach((x) => x.classList.toggle('active', x.dataset.ibFilter === 'outreach'));
+    showV3Page('inbox');
+    openThread(Number(b.dataset.cdThread));
+  }));
+}
+$$('[data-cd-filter]').forEach((b) => b.addEventListener('click', () => {
+  cd.filter = b.dataset.cdFilter;
+  $$('[data-cd-filter]').forEach((x) => x.classList.toggle('active', x === b));
+  if (cd.data) renderCooldown();
+}));
+
+// Pages: sources and configuration (admins only), the inbox and cool down (everyone).
 const V3_PAGES = {
+  inbox: { section: 'page-inbox', load: () => openInbox(), all: true },
+  cooldown: { section: 'page-cooldown', load: () => loadCooldown(), all: true },
   watched: { section: 'page-watched', load: () => loadWatched() },
   newcontacts: { section: 'page-newcontacts', load: () => openNewContacts() },
   context: { section: 'page-context', load: () => loadContext() },
@@ -767,7 +967,7 @@ function setV3Nav(key) {
   try { isPage ? sessionStorage.setItem('pd_v3page', key) : sessionStorage.removeItem('pd_v3page'); } catch { /* ignoreras */ }
 }
 function showV3Page(page) {
-  if (page === 'home' || !V3_PAGES[page] || state.me.role !== 'admin') return v3Home();
+  if (page === 'home' || !V3_PAGES[page] || (!V3_PAGES[page].all && state.me.role !== 'admin')) return v3Home();
   const def = V3_PAGES[page];
   const sec = $('#' + def.section);
   $$('#v3-pages > section').forEach((x) => (x.hidden = x !== sec));
@@ -879,7 +1079,7 @@ function v3Card(it, accounts) {
   const kind = it.sent?.mode === 'message' ? 'Message' : 'Connection request';
   const sent = !it.sent ? '' : it.sent.status === 'scheduled'
     ? `<div class="pr-sent is-scheduled"><span class="chip warn">${kind} scheduled</span> <span class="muted">goes out ${fmtDateTime(it.sent.scheduled_for)} from ${esc(it.sent.sender_account_name || '')} (outside the sending schedule now)</span> <button type="button" class="small ghost" data-v3-unschedule="${it.sent.id}">Cancel &amp; edit</button><div class="txt">${esc(it.sent.text)}</div></div>`
-    : `<div class="pr-sent"><span class="chip ok">${kind} sent</span> <span class="muted">${fmtDateTime(it.sent.sent_at)} from ${esc(it.sent.sender_account_name || '')}</span><div class="txt">${esc(it.sent.text)}</div></div>`;
+    : `<div class="pr-sent"><span class="chip ok">${kind} sent</span> <span class="muted">${fmtDateTime(it.sent.sent_at)} from ${esc(it.sent.sender_account_name || '')} · now in <a href="#" data-v3-go="cooldown">Cool down</a> until they ${it.sent.mode === 'message' ? 'reply' : 'connect or reply'}</span><div class="txt">${esc(it.sent.text)}</div></div>`;
   return `<article class="v3-card${it.sent ? ' is-sent' : ''}" data-v3-item="${it.id}">
     <div class="v3-card-head">
       <div class="v3-rank">${it.rank}</div>
@@ -1002,6 +1202,7 @@ async function reloadV3() {
   if (v3.task === task) { v3.data = d; renderV3(); }
 }
 function bindV3Events() {
+  bindV3Links();
   $$('[data-v3-sender]').forEach((s) => s.addEventListener('change', () => { v3.open[s.dataset.v3Sender] = s.value; renderV3(); }));
   bindResearch();
   for (const it of v3.data?.items || []) if (it.research?.status === 'running') pollResearch(it.id, it.research.id);
@@ -1023,7 +1224,8 @@ function bindV3Events() {
     try {
       const r = await api(`/v3/messages/${id}/send`, { body: { text } });
       const what = b.dataset.mode === 'message' ? 'Message' : 'Connection request';
-      toast(r.scheduled ? `${what} scheduled – goes out ${r.scheduledText}` : `${what} sent ✔`);
+      toast(r.scheduled ? `${what} scheduled – goes out ${r.scheduledText}. Moved to Cool down.` : `${what} sent ✔ – moved to Cool down`);
+      refreshNavCounts();
     } catch (err) { toast(err.message, true); }
     reloadV3().catch((err) => toast(err.message, true));
   }));

@@ -21,6 +21,7 @@ const tick = async () => {
     const q = await ctx.prospects.sendScheduled();
     if (q.sent || q.failed) console.log(`Sending schedule: ${q.sent} sent, ${q.failed} failed, ${q.waiting} waiting`);
     await ctx.outreach.deliverHeld();
+    await ctx.inbox.sync({ ifStale: true }).catch((err) => console.error('Inbox sync:', err.message));
     const r = await ctx.outreach.processWaiting();
     if (r.checked) console.log(`Follow-up: ${r.checked} checked, ${r.sent} sent, ${r.expired} expired, ${r.errors} errors`);
   } catch (e) {

@@ -79,6 +79,9 @@
         <button data-v3-nav="task-viewers"><span class="sq c-purple">PV</span>Profile viewers</button>
         <button data-v3-nav="task-activity"><span class="sq c-green">AC</span>Activity</button>
         <button data-v3-nav="task-discover"><span class="sq c-teal">FP</span>Find new people</button>
+        <div class="nav-section">Conversations</div>
+        <button data-v3-nav="inbox"><span class="sq c-blue">IN</span><span class="nav-count" id="nav-inbox-count" hidden></span>Inbox</button>
+        <button data-v3-nav="cooldown"><span class="sq c-cyan">CD</span><span class="nav-count muted-count" id="nav-cooldown-count" hidden></span>Cool down</button>
         <div class="nav-section admin-only">Sources</div>
         <button data-v3-nav="watched" class="admin-only"><span class="sq c-purple">W</span>Watched</button>
         <button data-v3-nav="newcontacts" class="admin-only"><span class="sq c-green">NC</span>New Contacts</button>
@@ -193,6 +196,40 @@
       </section>
 
       <div id="v3-pages" class="page">
+        <section id="page-inbox" class="v3-page" hidden>
+          <div class="page-head row-head">
+            <div>
+              <h1>Inbox</h1>
+              <p class="muted" id="ib-sub">Replies from the people you have written to from playdesc.</p>
+            </div>
+            <button id="ib-sync" class="primary">Check for replies</button>
+          </div>
+          <div class="toolbar seg" role="tablist" id="ib-filter">
+            <button type="button" data-ib-filter="outreach" class="active">From outreach <span class="seg-n" data-ib-n="outreach"></span></button>
+            <button type="button" data-ib-filter="all">All conversations <span class="seg-n" data-ib-n="all"></span></button>
+            <button type="button" data-ib-filter="archived">Done <span class="seg-n" data-ib-n="archived"></span></button>
+          </div>
+          <div class="notice" id="ib-notice"></div>
+          <div class="ib-layout">
+            <div class="ib-list" id="ib-list"><div class="tl-empty">Loading…</div></div>
+            <div class="ib-thread" id="ib-thread"><div class="tl-empty">Choose a conversation to read it and reply.</div></div>
+          </div>
+        </section>
+
+        <section id="page-cooldown" class="v3-page" hidden>
+          <div class="page-head">
+            <h1>Cool down</h1>
+            <p class="muted">People you have sent a connection request or a message. They stay here – and out of every list – until something new happens: when they <strong>connect</strong> they become a new contact, when they <strong>reply</strong> the answer lands in the inbox.</p>
+          </div>
+          <div class="toolbar seg" role="tablist" id="cd-filter">
+            <button type="button" data-cd-filter="waiting" class="active">Waiting <span class="seg-n" data-cd-n="waiting"></span></button>
+            <button type="button" data-cd-filter="connected">Connected <span class="seg-n" data-cd-n="connected"></span></button>
+            <button type="button" data-cd-filter="replied">Replied <span class="seg-n" data-cd-n="replied"></span></button>
+            <button type="button" data-cd-filter="released">Taken out <span class="seg-n" data-cd-n="released"></span></button>
+          </div>
+          <div id="cd-list"><div class="tl-empty">Loading…</div></div>
+        </section>
+
         <section id="page-newcontacts" class="v3-page" hidden>
           <div class="page-head row-head">
             <div>

@@ -38,7 +38,6 @@ function cleanCriteria(c = {}) {
 const MAX_CANDIDATES = 50; // sent to the AI for ranking
 const MIN_PICKS = 10;
 const MAX_PICKS = 20;
-const RECENTLY_CONTACTED_DAYS = 21;
 const DISMISS_DAYS = 30;
 const PROFILE_CACHE_DAYS = 7;
 
@@ -79,7 +78,12 @@ function activityWhat(a) {
   }
 }
 
-function createTodayService({ db, linkup, ai, contextText, listAccounts, activityMinScore = async () => 40, noteMax = async () => INVITE_NOTE_MAX, log = console.log }) {
+function createTodayService({ db, linkup, ai, contextText, listAccounts, activityMinScore = async () => 40, noteMax = async () => INVITE_NOTE_MAX, excludedKeys = null, log = console.log }) {
+  /** People in cool down (contacted, waiting for an answer) or in a conversation in the inbox. */
+  async function cooledDown(keys) {
+    if (excludedKeys) return [...(await excludedKeys(keys))].map((k) => ({ k }));
+    return db.all(`SELECT DISTINCT person_key AS k FROM prospect_messages WHERE status IN ('sent', 'sending', 'scheduled') AND person_key = ANY($1::text[])`, [keys]);
+  }
   // ---------- Candidates ----------
   async function collect(source) {
     const people = new Map();
@@ -129,13 +133,12 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       }
     }
 
-    // Leave out people we wrote to recently and people dismissed from this list.
+    // Leave out people in cool down (written to, no answer yet), in a conversation in the inbox, or dismissed from this list.
     const keys = [...people.keys()];
     if (keys.length) {
-      const recent = await db.all(`SELECT DISTINCT person_key FROM prospect_messages WHERE status IN ('sent', 'sending', 'scheduled')
-          AND COALESCE(sent_at, created_at) > now() - interval '${RECENTLY_CONTACTED_DAYS} days' AND person_key = ANY($1::text[])`, [keys]);
-      const dismissed = await db.all('SELECT person_key FROM today_dismissed WHERE until > now() AND person_key = ANY($1::text[])', [keys]);
-      for (const r of [...recent, ...dismissed]) people.delete(r.person_key);
+      const recent = await cooledDown(keys);
+      const dismissed = await db.all('SELECT person_key AS k FROM today_dismissed WHERE until > now() AND person_key = ANY($1::text[])', [keys]);
+      for (const r of [...recent, ...dismissed]) people.delete(r.k);
     }
 
     const list = [...people.values()].filter((p) => p.name || p.headline);
@@ -240,12 +243,11 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       }
     }
     if (!people.size && errors.length) throw httpError(502, `The LinkedIn search failed: ${errors[0]}`);
-    // Leave out people already connected to one of our accounts, written to recently or dismissed.
+    // Leave out people already connected to one of our accounts, in cool down or dismissed.
     const keys = [...people.keys()];
     if (keys.length) {
       const known = await db.all('SELECT DISTINCT profile_url AS k FROM linkedin_connections WHERE profile_url = ANY($1::text[])', [keys]);
-      const recent = await db.all(`SELECT DISTINCT person_key AS k FROM prospect_messages WHERE status IN ('sent', 'sending', 'scheduled')
-          AND COALESCE(sent_at, created_at) > now() - interval '${RECENTLY_CONTACTED_DAYS} days' AND person_key = ANY($1::text[])`, [keys]);
+      const recent = await cooledDown(keys);
       const dismissed = await db.all('SELECT person_key AS k FROM today_dismissed WHERE until > now() AND person_key = ANY($1::text[])', [keys]);
       for (const r of [...known, ...recent, ...dismissed]) people.delete(r.k);
     }
