@@ -676,6 +676,44 @@ function v3Home() {
   try { sessionStorage.removeItem('pd_v3task'); } catch { /* ignoreras */ }
   setV3Nav('home');
   $('#v3-home').hidden = false; $('#v3-task').hidden = true;
+  loadLimits();
+}
+
+// ---------------- LinkedIn's sending limits (home page) ----------------
+function limitMeter(m, what) {
+  const pct = Math.min(100, Math.round((m.used / m.limit) * 100));
+  const cls = m.used >= m.limit ? 'over' : pct >= 80 ? 'near' : '';
+  return `<div class="lim-meter ${cls}">
+    <div class="lim-row"><span>${what} <span class="muted">${esc(m.label)}</span></span><strong>${m.used} / ${m.limit}</strong></div>
+    <div class="lim-bar" role="progressbar" aria-valuenow="${m.used}" aria-valuemax="${m.limit}" aria-label="${esc(what)} ${esc(m.label)}"><span style="width:${pct}%"></span></div>
+  </div>`;
+}
+function limitCard(a, plans, admin) {
+  const scheduled = a.invites.scheduled + a.messages.scheduled;
+  const plan = admin
+    ? `<select data-lim-plan="${esc(a.id)}" aria-label="LinkedIn plan for ${esc(a.name)}">${Object.entries(plans).map(([k, v]) => `<option value="${k}" ${k === a.plan ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`
+    : `<span class="chip neutral">${esc(plans[a.plan].label)}</span>`;
+  return `<div class="lim-card">
+    <div class="lim-card-head"><strong>${esc(a.name)}</strong>${plan}</div>
+    ${a.invites.meters.map((m) => limitMeter(m, 'Connection requests')).join('')}
+    ${a.messages.meters.map((m) => limitMeter(m, 'Messages')).join('')}
+    <p class="small muted lim-note">${esc(plans[a.plan].note)}${!a.planChosen && admin ? ' <strong>Pick the account\'s LinkedIn plan above</strong> so the limits are right.' : ''}${scheduled ? ` ${scheduled} scheduled, waiting for the sending window.` : ''}</p>
+  </div>`;
+}
+async function loadLimits() {
+  const box = $('#v3-limits');
+  try {
+    const d = await api('/v3/limits');
+    if (!d.accounts.length) { box.hidden = true; return; }
+    const admin = state.me?.role === 'admin';
+    $('#v3-limits-tz').textContent = `“Today” in ${d.timezone}`;
+    $('#v3-limits-list').innerHTML = d.accounts.map((a) => limitCard(a, d.plans, admin)).join('');
+    box.hidden = false;
+    $$('[data-lim-plan]').forEach((sel) => sel.addEventListener('change', async () => {
+      try { await api(`/v3/limits/${encodeURIComponent(sel.dataset.limPlan)}`, { method: 'PUT', body: { plan: sel.value } }); toast('LinkedIn plan saved'); } catch (err) { toast(err.message, true); }
+      loadLimits();
+    }));
+  } catch { box.hidden = true; }
 }
 
 // Sources and configuration (admins only).

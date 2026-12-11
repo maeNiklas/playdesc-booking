@@ -595,3 +595,22 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .sched-day input[type=time] { width: 100%; box-sizing: border-box; }
 .sched-panel, .sched-days, .sched-day > * { min-width: 0; }
 #sched-tz { max-width: 100%; }
+
+/* Daily sending limits (home) */
+.v3-limits { margin-top: 28px; }
+.v3-limits-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.v3-limits-head h2 { margin: 0; font-size: 18px; }
+#v3-limits-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 10px; }
+.lim-card { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; min-width: 0; }
+.lim-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.lim-card-head strong { overflow-wrap: anywhere; }
+.lim-card-head select { width: auto; margin: 0; font-size: 13px; padding: 4px 6px; max-width: 100%; }
+.lim-meter { margin: 8px 0; }
+.lim-row { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.lim-bar { height: 7px; border-radius: 4px; background: #eef0f3; overflow: hidden; margin-top: 4px; }
+.lim-bar span { display: block; height: 100%; background: #16a34a; border-radius: 4px; }
+.lim-meter.near .lim-bar span { background: #d97706; }
+.lim-meter.over .lim-bar span { background: #dc2626; }
+.lim-meter.over strong { color: #dc2626; }
+.lim-note { margin: 8px 0 0; }
+.lim-row strong { white-space: nowrap; }

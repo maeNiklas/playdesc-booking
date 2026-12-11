@@ -558,7 +558,7 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
   }
 
   /** Sends a claimed (status = sending) message. On failure it goes back to `backTo` with the error. */
-  async function deliver(m, body, user, backTo) {
+  async function deliver(m, body, user, backTo, { keepOnLimit = false } = {}) {
     try {
       if (m.mode === 'message') await linkup.sendMessageFor(m.sender_account_id, m.profile_url, body);
       else await linkup.inviteFor(m.sender_account_id, m.profile_url, body);
@@ -566,7 +566,14 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
       if (/CUSTOM_MESSAGE_TOO_LONG|message is too long/i.test(`${err.code} ${err.message}`)) {
         err.message = `LinkedIn rejected the note as too long for this account (${body.length} characters). Shorten it – a free LinkedIn account allows at most 200.`;
       }
-      await db.run('UPDATE prospect_messages SET status = $3, error = $2 WHERE id = $1', [m.id, String(err.message || err), backTo]);
+      if (err.status === 429 || /RATE_LIMIT/i.test(`${err.code} ${err.subCode} ${err.message}`)) {
+        err.rateLimited = true;
+        err.status = 429;
+        err.message = `LinkedIn's ${m.mode === 'message' ? 'message' : 'connection request'} limit for ${m.sender_account_name || 'this account'} is reached. Try again later – see the daily sending limits on the home page.`;
+      }
+      // A scheduled message that hits LinkedIn's limit stays in the queue and is tried again on a later run.
+      const to = err.rateLimited && keepOnLimit ? 'scheduled' : backTo;
+      await db.run('UPDATE prospect_messages SET status = $3, error = $2 WHERE id = $1', [m.id, String(err.message || err), to]);
       throw err;
     }
     await db.run("UPDATE prospect_messages SET status = 'sent', sent_at = now(), sent_by = $2, error = NULL WHERE id = $1", [m.id, user || '']);
@@ -589,12 +596,17 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
     const t0 = Date.now();
     // The schedule is open now, so everything in the queue may go (scheduled_for is only the estimate shown to the user).
     const rows = await db.all("SELECT * FROM prospect_messages WHERE status = 'scheduled' ORDER BY scheduled_for, id LIMIT $1", [limit]);
+    const limited = new Set(); // account + mode that hit LinkedIn's limit in this run
     for (const m of rows) {
       if (Date.now() - t0 > timeBudgetMs) break;
+      if (limited.has(`${m.sender_account_id}:${m.mode}`)) continue;
       const claimed = await db.run("UPDATE prospect_messages SET status = 'sending' WHERE id = $1 AND status = 'scheduled'", [m.id]);
       if (!claimed) continue;
-      try { await deliver(m, m.text, m.sent_by, 'draft'); out.sent++; }
-      catch (err) { out.failed++; log(`Scheduled message ${m.id} to ${m.person_name} failed: ${err.message}`); }
+      try { await deliver(m, m.text, m.sent_by, 'draft', { keepOnLimit: true }); out.sent++; }
+      catch (err) {
+        if (err.rateLimited) { limited.add(`${m.sender_account_id}:${m.mode}`); out.limited = (out.limited || 0) + 1; continue; }
+        out.failed++; log(`Scheduled message ${m.id} to ${m.person_name} failed: ${err.message}`);
+      }
     }
     out.waiting = (await db.get("SELECT COUNT(*)::int AS n FROM prospect_messages WHERE status = 'scheduled'")).n;
     return out;

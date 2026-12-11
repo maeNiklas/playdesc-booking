@@ -735,6 +735,17 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ messages: await prospects.scheduledList() });
   }));
 
+  // ---------- LinkedIn's sending limits and usage per account (home page) ----------
+  app.get('/api/v3/limits', wrap(async (req, res) => {
+    const { limits } = await getCtx(req.tenantId);
+    res.json(await limits.usage());
+  }));
+  app.put('/api/v3/limits/:accountId', requireAdmin, wrap(async (req, res) => {
+    const { limits } = await getCtx(req.tenantId);
+    await limits.setPlan(String(req.params.accountId), String((req.body || {}).plan || ''));
+    res.json(await limits.usage());
+  }));
+
   // ---------- Sending schedule (Settings) ----------
   app.get('/api/v3/schedule', wrap(async (req, res) => {
     const { schedule, db } = await getCtx(req.tenantId);

@@ -14,6 +14,7 @@ const { createCompaniesService } = require('./companies');
 const { createAiService } = require('./ai');
 const { createProspectsService } = require('./prospects');
 const { createScheduleService } = require('./schedule');
+const { createLimitsService } = require('./limits');
 const { createViewersService } = require('./viewers');
 const { createTodayService } = require('./today');
 const { createLinkedinConnectService } = require('./linkedinConnect');
@@ -161,13 +162,14 @@ function makeContextFactory(config) {
     const ai = createAiService({ db, secret: config.sessionSecret, mock: config.mock, sharedConfig });
     const prospects = createProspectsService({ db, linkup, ai, schedule, listAccounts: () => connections.linkedinAccounts() });
     const viewers = createViewersService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
+    const limits = createLimitsService({ db, schedule, listAccounts: () => connections.linkedinAccounts() });
     const linkedin = createLinkedinConnectService({
       db, client: keyClient(t, tenants), tenants, tenant: async () => (await tenants.get(t.id, { fresh: true })) || t,
       defaultAccountId: t.id === 1 ? config.accountId || null : null,
     });
     const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts(),
       activityMinScore: () => prospects.activityMinScore() });
-    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule };
+    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits };
   }
 
   async function getCtx(tenantId = 1) {
