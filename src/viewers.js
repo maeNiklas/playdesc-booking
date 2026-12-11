@@ -5,7 +5,7 @@
 
 const { httpError } = require('./outreach');
 const { normalizeLinkedinUrl } = require('./csv');
-const { fitInviteNote, languageInstruction, SCORE_SCHEMA, TEXT_SCHEMA, MESSAGE_MAX } = require('./prospects');
+const { fitInviteNote, inviteRule, languageInstruction, SCORE_SCHEMA, TEXT_SCHEMA, MESSAGE_MAX, INVITE_NOTE_MAX } = require('./prospects');
 
 const VIEWERS_COUNT = 50;
 const SYNC_INTERVAL_MS = 30 * 60 * 1000;
@@ -26,7 +26,7 @@ function experienceText(profile) {
   return exp.map((e) => `${e.title || '?'} at ${e.company || '?'} (${e.start_date || '?'}–${e.end_date || 'now'})`).join('; ');
 }
 
-function createViewersService({ db, linkup, ai, contextText, listAccounts, log = console.log }) {
+function createViewersService({ db, linkup, ai, contextText, listAccounts, noteMax = async () => INVITE_NOTE_MAX, log = console.log }) {
   // ---------- Fetch ----------
   async function syncAccount(account) {
     const list = await linkup.getViewers(account.id, { count: VIEWERS_COUNT });
@@ -193,11 +193,12 @@ function createViewersService({ db, linkup, ai, contextText, listAccounts, log =
     const viewedSender = sender.id === v.account_id;
     const cfg = await ai.config();
     const context = await contextText();
+    const nmax = await noteMax(sender.id);
     const system = [
       'You write LinkedIn outreach on behalf of a person at a B2B company. Use the context documents for what the company does, who it helps and its tone of voice.',
       mode === 'message'
         ? 'Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Connect their role and company to how the sender\'s company can help, and end with one low-friction question. No subject line.'
-        : 'Write the note for a LinkedIn connection request. At most 180 characters (the hard limit on LinkedIn is 200). Give a genuine, specific reason to connect. No sales pitch, no links.',
+        : `Write the note for a LinkedIn connection request. ${inviteRule(nmax)} Give a genuine, specific reason to connect. No sales pitch, no links.`,
       viewedSender
         ? 'The recipient recently viewed the sender\'s LinkedIn profile. You may mention it lightly and naturally (e.g. "thanks for stopping by my profile"), never in a creepy or pushy way.'
         : 'The recipient viewed a colleague\'s profile, not the sender\'s. Do not mention profile views.',
@@ -224,7 +225,7 @@ function createViewersService({ db, linkup, ai, contextText, listAccounts, log =
         : `Hi ${first}, thanks for stopping by my profile – would be great to connect.` }),
     });
     let text = String(r.data.text || '').trim();
-    text = mode === 'invite' ? fitInviteNote(text) : text.slice(0, MESSAGE_MAX);
+    text = mode === 'invite' ? fitInviteNote(text, nmax) : text.slice(0, MESSAGE_MAX);
     await db.run("UPDATE prospect_messages SET status = 'discarded' WHERE lookup_id IS NULL AND person_key = $1 AND status = 'draft'", [profileUrl]);
     return db.get(`INSERT INTO prospect_messages (lookup_id, viewer_id, person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status, provider, model, created_by)
       VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11) RETURNING *`,

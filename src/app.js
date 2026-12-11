@@ -92,6 +92,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const left = () => budget - (Date.now() - t0);
     const r = await ctx.outreach.processWaiting();
     try { r.queued = await sendQueued(ctx, 10000); } catch (err) { r.queuedError = err.message; }
+    try { await ctx.limits.syncPlans(); } catch (err) { r.plansError = err.message; }
     try { r.newContacts = await ctx.connections.syncAll(); } catch (err) { r.newContactsError = err.message; }
     try { r.network = await ctx.connections.fullSyncAll({ timeBudgetMs: Math.min(15000, Math.max(0, left() * 0.3)) }); } catch (err) { r.networkError = err.message; }
     try {
@@ -738,6 +739,11 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   // ---------- LinkedIn's sending limits and usage per account (home page) ----------
   app.get('/api/v3/limits', wrap(async (req, res) => {
     const { limits } = await getCtx(req.tenantId);
+    res.json(await limits.usage());
+  }));
+  app.post('/api/v3/limits/:accountId/check', requireAdmin, wrap(async (req, res) => {
+    const { limits } = await getCtx(req.tenantId);
+    await limits.recheck(String(req.params.accountId));
     res.json(await limits.usage());
   }));
   app.put('/api/v3/limits/:accountId', requireAdmin, wrap(async (req, res) => {

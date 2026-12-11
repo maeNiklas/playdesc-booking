@@ -669,7 +669,7 @@ function showV3() {
   let page = null; let task = null;
   try { page = sessionStorage.getItem('pd_v3page'); task = sessionStorage.getItem('pd_v3task'); } catch { /* ignoreras */ }
   if (admin && page && V3_PAGES[page]) return showV3Page(page);
-  if (task && V3_TASKS[task]) openV3Task(task); else v3Home();
+  if (task && V3_TASKS[task]) { openV3Task(task); loadLimits(); } else v3Home();
 }
 function v3Home() {
   v3.task = null;
@@ -690,20 +690,38 @@ function limitMeter(m, what) {
 }
 function limitCard(a, plans, admin) {
   const scheduled = a.invites.scheduled + a.messages.scheduled;
-  const plan = admin
+  const fromLinkedin = a.planSource === 'linkedin';
+  const label = `${plans[a.plan].label}${a.subscription ? ` – ${a.subscription}` : ''}`;
+  const when = a.checkedAt ? fmtDateTime(a.checkedAt) : '';
+  const source = fromLinkedin
+    ? `<span class="small muted">Read from LinkedIn ${esc(when)}</span>`
+    : a.planSource === 'manual' ? '<span class="small muted">Set by hand</span>' : '<span class="small muted">Not checked yet</span>';
+  const pick = admin && !fromLinkedin
     ? `<select data-lim-plan="${esc(a.id)}" aria-label="LinkedIn plan for ${esc(a.name)}">${Object.entries(plans).map(([k, v]) => `<option value="${k}" ${k === a.plan ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`
-    : `<span class="chip neutral">${esc(plans[a.plan].label)}</span>`;
+    : `<span class="chip ${a.plan === 'premium' ? 'ok' : 'neutral'}">${esc(label)}</span>`;
   return `<div class="lim-card">
-    <div class="lim-card-head"><strong>${esc(a.name)}</strong>${plan}</div>
+    <div class="lim-card-head"><strong>${esc(a.name)}</strong>${pick}</div>
+    <div class="lim-source">${source}${admin ? ` <button type="button" class="link small" data-lim-check="${esc(a.id)}">Check again</button>` : ''}</div>
+    ${a.checkError && !fromLinkedin ? `<p class="small error">Could not read the plan from LinkedIn (${esc(a.checkError)}). ${admin ? 'Choose it by hand above.' : ''}</p>` : ''}
     ${a.invites.meters.map((m) => limitMeter(m, 'Connection requests')).join('')}
     ${a.messages.meters.map((m) => limitMeter(m, 'Messages')).join('')}
-    <p class="small muted lim-note">${esc(plans[a.plan].note)}${!a.planChosen && admin ? ' <strong>Pick the account\'s LinkedIn plan above</strong> so the limits are right.' : ''}${scheduled ? ` ${scheduled} scheduled, waiting for the sending window.` : ''}</p>
+    <p class="small muted lim-note">${esc(plans[a.plan].note)}${scheduled ? ` ${scheduled} scheduled, waiting for the sending window.` : ''}</p>
   </div>`;
+}
+/** Max characters in a connection-request note from this account (300 with paid LinkedIn, 200 free). */
+function noteMaxFor(accountId) { return (state.noteMax && state.noteMax[accountId]) || state.me?.inviteNoteMax || 200; }
+function applyNoteMax() {
+  $$('[data-v3-text][data-mode="invite"]').forEach((ta) => {
+    const lim = noteMaxFor(ta.dataset.sender);
+    if (Number(ta.dataset.limit) !== lim) { ta.dataset.limit = lim; ta.dispatchEvent(new Event('input')); }
+  });
 }
 async function loadLimits() {
   const box = $('#v3-limits');
   try {
     const d = await api('/v3/limits');
+    state.noteMax = Object.fromEntries(d.accounts.map((a) => [a.id, a.noteMax]));
+    applyNoteMax();
     if (!d.accounts.length) { box.hidden = true; return; }
     const admin = state.me?.role === 'admin';
     $('#v3-limits-tz').textContent = `“Today” in ${d.timezone}`;
@@ -711,6 +729,11 @@ async function loadLimits() {
     box.hidden = false;
     $$('[data-lim-plan]').forEach((sel) => sel.addEventListener('change', async () => {
       try { await api(`/v3/limits/${encodeURIComponent(sel.dataset.limPlan)}`, { method: 'PUT', body: { plan: sel.value } }); toast('LinkedIn plan saved'); } catch (err) { toast(err.message, true); }
+      loadLimits();
+    }));
+    $$('[data-lim-check]').forEach((b) => b.addEventListener('click', async () => {
+      b.disabled = true; b.textContent = 'Checking LinkedIn…';
+      try { await api(`/v3/limits/${encodeURIComponent(b.dataset.limCheck)}/check`, { body: {} }); toast('LinkedIn plan updated'); } catch (err) { toast(err.message, true); }
       loadLimits();
     }));
   } catch { box.hidden = true; }
@@ -843,7 +866,7 @@ function v3Card(it, accounts) {
   const draft = dr ? `<div class="v3-draft">
       <div class="pr-draft-head">${dr.mode === 'message' ? 'LinkedIn message' : 'Connection request note'} from ${esc(dr.sender_account_name || '')}<span>${dr.provider === 'chatgpt' ? 'Written by ChatGPT' : dr.provider === 'mock' ? 'Test mode' : 'Written by Claude'}</span></div>
       ${dr.history_note ? `<div class="v3-history-note">🗂 ${esc(dr.history_note)}</div>` : ''}
-      <textarea rows="${dr.mode === 'message' ? 6 : 4}" data-v3-text="${dr.id}" data-limit="${dr.mode === 'invite' ? (state.me.inviteNoteMax || 200) : 1900}">${esc(dr.text)}</textarea>
+      <textarea rows="${dr.mode === 'message' ? 6 : 4}" data-v3-text="${dr.id}" data-sender="${esc(dr.sender_account_id || '')}" data-mode="${dr.mode}" data-limit="${dr.mode === 'invite' ? noteMaxFor(dr.sender_account_id) : 1900}">${esc(dr.text)}</textarea>
       <div class="counter" data-v3-count="${dr.id}"></div>
       ${dr.error ? `<div class="small error">Last attempt failed: ${esc(dr.error)}</div>` : ''}
       <div class="row"><button class="primary" data-v3-send="${dr.id}" data-mode="${dr.mode}">${dr.mode === 'message' ? 'Send message' : 'Send connection request'}</button>

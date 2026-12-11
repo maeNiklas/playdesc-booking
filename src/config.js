@@ -75,7 +75,7 @@ function createUnconfiguredClient(missing, message) {
     e.status = 503;
     throw e;
   };
-  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, getFeed: fail, checkConnectionFor: fail, sendMessageFor: fail, inviteFor: fail, getConversationFor: fail, searchPeopleFor: fail, searchCompanies: fail, getCompany: fail, getProfilePosts: fail, getProfileComments: fail, getProfileReactions: fail, searchPeople: fail, createWebhook: fail, getViewers: fail, getProfile: fail };
+  return { mock: false, unconfigured: missing, checkConnection: fail, invite: fail, sendMessage: fail, getConversation: fail, listAccounts: fail, listConnections: fail, getFeed: fail, checkConnectionFor: fail, sendMessageFor: fail, inviteFor: fail, getConversationFor: fail, searchPeopleFor: fail, searchCompanies: fail, getCompany: fail, getProfilePosts: fail, getProfileComments: fail, getProfileReactions: fail, searchPeople: fail, createWebhook: fail, getViewers: fail, getProfile: fail, getMe: fail };
 }
 
 /**
@@ -160,15 +160,16 @@ function makeContextFactory(config) {
     // Customers without their own AI keys use playdesc's (customer 1) – the keys are never shown to them.
     const sharedConfig = t.id === 1 ? null : async () => (await getCtx(1)).ai.ownConfig();
     const ai = createAiService({ db, secret: config.sessionSecret, mock: config.mock, sharedConfig });
-    const prospects = createProspectsService({ db, linkup, ai, schedule, listAccounts: () => connections.linkedinAccounts() });
-    const viewers = createViewersService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
-    const limits = createLimitsService({ db, schedule, listAccounts: () => connections.linkedinAccounts() });
+    const limits = createLimitsService({ db, linkup, schedule, listAccounts: () => connections.linkedinAccounts() });
+    const noteMax = (accountId) => limits.noteMax(accountId);
+    const prospects = createProspectsService({ db, linkup, ai, schedule, noteMax, listAccounts: () => connections.linkedinAccounts() });
+    const viewers = createViewersService({ db, linkup, ai, noteMax, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
     const linkedin = createLinkedinConnectService({
       db, client: keyClient(t, tenants), tenants, tenant: async () => (await tenants.get(t.id, { fresh: true })) || t,
       defaultAccountId: t.id === 1 ? config.accountId || null : null,
     });
     const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts(),
-      activityMinScore: () => prospects.activityMinScore() });
+      activityMinScore: () => prospects.activityMinScore(), noteMax });
     return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits };
   }
 

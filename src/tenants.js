@@ -272,7 +272,7 @@ function createTenantsService({ db, secret, log = console.log }) {
  * those, and every call made on behalf of an account checks it first.
  */
 const FOR_METHODS = ['listConnections', 'searchPeopleFor', 'searchCompanies', 'getCompany', 'getFeed', 'getProfilePosts',
-  'getProfileComments', 'getViewers', 'getProfile', 'getProfileReactions', 'checkConnectionFor', 'sendMessageFor', 'inviteFor', 'getConversationFor'];
+  'getProfileComments', 'getViewers', 'getProfile', 'getMe', 'getProfileReactions', 'checkConnectionFor', 'sendMessageFor', 'inviteFor', 'getConversationFor'];
 function scopeLinkup(base, allowed, mainAccountId) {
   const out = {};
   for (const [k, v] of Object.entries(base)) out[k] = typeof v === 'function' ? (...a) => base[k](...a) : v;

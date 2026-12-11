@@ -50,16 +50,21 @@ function languageInstruction(lang) {
   return 'Write in the language the context documents are written in (if they mix languages, use the language of the signal).';
 }
 
-/** Shortens an invite note to the limit, preferably at a sentence boundary. */
-function fitInviteNote(text) {
+/** Shortens an invite note to the account's limit (200 on free LinkedIn, 300 with a paid plan), preferably at a sentence boundary. */
+function fitInviteNote(text, max = INVITE_NOTE_MAX) {
   const t = String(text || '').replace(/\s+\n/g, '\n').trim();
-  if (t.length <= INVITE_NOTE_MAX) return t;
-  const cut = t.slice(0, INVITE_NOTE_MAX);
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
   const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
-  return (end > 120 ? cut.slice(0, end + 1) : cut.slice(0, INVITE_NOTE_MAX - 1).replace(/\s+\S*$/, '') + '…').trim();
+  return (end > 120 ? cut.slice(0, end + 1) : cut.slice(0, max - 1).replace(/\s+\S*$/, '') + '…').trim();
 }
 
-function createProspectsService({ db, linkup, ai, listAccounts, schedule = null, log = console.log }) {
+/** The length rule for the AI prompt – a little under the hard limit so the note never gets cut. */
+function inviteRule(max = INVITE_NOTE_MAX) {
+  return `At most ${max - 20} characters (the hard limit on LinkedIn for this account is ${max}).`;
+}
+
+function createProspectsService({ db, linkup, ai, listAccounts, schedule = null, noteMax = async () => INVITE_NOTE_MAX, log = console.log }) {
   // ---------- Context documents ----------
   async function listDocs() {
     return db.all('SELECT id, name, content, enabled, created_by, updated_by, created_at, updated_at, length(content) AS size FROM context_docs ORDER BY id');
@@ -445,11 +450,12 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
     const score = await db.get('SELECT * FROM prospect_scores WHERE lookup_id = $1 AND person_key = $2', [lookupId, key]);
     const cfg = await ai.config();
     const context = await contextText();
+    const nmax = await noteMax(sender.id);
     const system = [
       'You write LinkedIn outreach on behalf of a person at a B2B company. Use the context documents for what the company does, who it helps and its tone of voice.',
       mode === 'message'
         ? `Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Open by referring naturally to what is happening at their company (the signal), connect it to how the sender's company can help, and end with one low-friction question. No subject line.`
-        : `Write the note for a LinkedIn connection request. At most 180 characters (the hard limit on LinkedIn is 200). Give a genuine, specific reason to connect based on the signal. No sales pitch, no links.`,
+        : `Write the note for a LinkedIn connection request. ${inviteRule(nmax)} Give a genuine, specific reason to connect based on the signal. No sales pitch, no links.`,
       'Sound like a real person: plain words, no hype, no buzzwords, no flattery, no emojis, no placeholders like [Name]. Use the recipient\'s first name. Do not invent facts that are not in the inputs. Do not sign with a name.',
       languageInstruction(cfg.language),
       '',
@@ -472,7 +478,7 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
         : `Hi ${first}, I saw the latest news about ${data.lookup.resolved_name || data.lookup.company_name || 'your company'} and would like to connect.` }),
     });
     let text = String(r.data.text || '').trim();
-    text = mode === 'invite' ? fitInviteNote(text) : text.slice(0, MESSAGE_MAX);
+    text = mode === 'invite' ? fitInviteNote(text, nmax) : text.slice(0, MESSAGE_MAX);
     await db.run("UPDATE prospect_messages SET status = 'discarded' WHERE lookup_id = $1 AND person_key = $2 AND status = 'draft'", [lookupId, key]);
     const row = await db.get(`INSERT INTO prospect_messages (lookup_id, person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status, provider, model, created_by)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11) RETURNING *`,
@@ -494,11 +500,12 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
     const score = await db.get('SELECT * FROM activity_scores WHERE activity_id = $1', [activityId]);
     const cfg = await ai.config();
     const context = await contextText();
+    const nmax = await noteMax(sender.id);
     const system = [
       'You write LinkedIn outreach on behalf of a person at a B2B company. Use the context documents for what the company does, who it helps and its tone of voice.',
       mode === 'message'
         ? 'Write a direct LinkedIn message to an existing first-degree connection. 2–5 short sentences, at most 600 characters. Open by referring naturally and specifically to their recent LinkedIn activity (what they wrote, shared, commented on or reacted to), connect it to how the sender\'s company can help, and end with one low-friction question. No subject line.'
-        : 'Write the note for a LinkedIn connection request. At most 180 characters (the hard limit on LinkedIn is 200). Give a genuine, specific reason to connect based on their recent LinkedIn activity. No sales pitch, no links.',
+        : `Write the note for a LinkedIn connection request. ${inviteRule(nmax)} Give a genuine, specific reason to connect based on their recent LinkedIn activity. No sales pitch, no links.`,
       'Sound like a real person: plain words, no hype, no buzzwords, no flattery, no emojis, no placeholders like [Name]. Use the recipient\'s first name. Do not say you have been "following" or "watching" them. Do not invent facts that are not in the inputs. Do not sign with a name.',
       languageInstruction(cfg.language),
       '',
@@ -522,7 +529,7 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
         : `Hi ${first}, I read your recent post and found it interesting – it's close to what we work on. Would be great to connect.` }),
     });
     let text = String(r.data.text || '').trim();
-    text = mode === 'invite' ? fitInviteNote(text) : text.slice(0, MESSAGE_MAX);
+    text = mode === 'invite' ? fitInviteNote(text, nmax) : text.slice(0, MESSAGE_MAX);
     await db.run("UPDATE prospect_messages SET status = 'discarded' WHERE lookup_id IS NULL AND person_key = $1 AND status = 'draft'", [person.key]);
     return db.get(`INSERT INTO prospect_messages (lookup_id, activity_id, person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status, provider, model, created_by)
       VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11) RETURNING *`,
@@ -537,7 +544,8 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
     if (m.status !== 'draft') throw httpError(409, 'This draft has already been sent or discarded.');
     const body = String(text ?? m.text).trim();
     if (!body) throw httpError(400, 'The text is empty.');
-    if (m.mode === 'invite' && body.length > INVITE_NOTE_MAX) throw httpError(400, `A connection request note can be at most ${INVITE_NOTE_MAX} characters (now ${body.length}).`);
+    const nmax = m.mode === 'invite' ? await noteMax(m.sender_account_id) : INVITE_NOTE_MAX;
+    if (m.mode === 'invite' && body.length > nmax) throw httpError(400, `A connection request note from ${m.sender_account_name || 'this account'} can be at most ${nmax} characters (now ${body.length}).`);
     if (m.mode === 'message' && body.length > MESSAGE_MAX) throw httpError(400, `The message is too long (max ${MESSAGE_MAX} characters).`);
     if (!m.profile_url) throw httpError(400, 'The person has no LinkedIn URL.');
     if (schedule) {
@@ -564,7 +572,7 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
       else await linkup.inviteFor(m.sender_account_id, m.profile_url, body);
     } catch (err) {
       if (/CUSTOM_MESSAGE_TOO_LONG|message is too long/i.test(`${err.code} ${err.message}`)) {
-        err.message = `LinkedIn rejected the note as too long for this account (${body.length} characters). Shorten it – a free LinkedIn account allows at most 200.`;
+        err.message = `LinkedIn rejected the note as too long for this account (${body.length} characters). Shorten it – a free LinkedIn account allows at most 200 characters, a paid one 300.`;
       }
       if (err.status === 429 || /RATE_LIMIT/i.test(`${err.code} ${err.subCode} ${err.message}`)) {
         err.rateLimited = true;
@@ -633,4 +641,4 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
     generateForActivity, pendingActivityCount };
 }
 
-module.exports = { createProspectsService, fitInviteNote, personKey, languageInstruction, SCORE_SCHEMA, TEXT_SCHEMA, INVITE_NOTE_MAX, MESSAGE_MAX };
+module.exports = { createProspectsService, fitInviteNote, inviteRule, personKey, languageInstruction, SCORE_SCHEMA, TEXT_SCHEMA, INVITE_NOTE_MAX, MESSAGE_MAX };

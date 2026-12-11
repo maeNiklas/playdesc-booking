@@ -106,6 +106,10 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
       const data = await call('profiles', null, null, { account_id: forAccountId, action: 'get_comments', params: { profile_url: profileUrl, count } });
       return data.comments || [];
     },
+    /** The connected account's own profile, incl. is_premium and (optionally) the exact LinkedIn plan. 1 credit. */
+    async getMe(forAccountId, { includeSubscription = true } = {}) {
+      return call('profiles', null, null, { account_id: forAccountId, action: 'get_me', params: { include_subscription: includeSubscription } });
+    },
     /** Who viewed the account's profile (name + profile link only). */
     async getViewers(forAccountId, { count = 50, offset = 0 } = {}) {
       const data = await call('profiles', null, null, { account_id: forAccountId, action: 'get_viewers', params: { count, offset } });
@@ -320,6 +324,11 @@ function createMockClient({ log = console.log } = {}) {
         { type: 'sponsored', actor: { name: 'Advertiser', profile_url: 'https://www.linkedin.com/company/advertiser' }, commentary: 'Buy now!', url: 'https://www.linkedin.com/posts/x' },
         { type: 'regular', actor: { name: 'Company Page AB', profile_url: 'https://www.linkedin.com/company/company-page' }, commentary: "We're hiring", url: `https://www.linkedin.com/posts/f-activity-${id(30)}-x` },
       ].map((x) => ({ ...x, _account: forAccountId }));
+    },
+    async getMe(forAccountId) {
+      // Test mode: the second account has a paid plan.
+      const paid = forAccountId === 'mock-account-2';
+      return { public_id: forAccountId, first_name: 'Test', last_name: 'User', is_premium: paid, subscription: paid ? { plan: 'Sales Navigator Core', renewal: null } : { plan: null, renewal: null } };
     },
     async getProfilePosts(forAccountId, profileUrl) {
       const now = mockStartedAt; // fixed so the same mock post gets the same id every time
