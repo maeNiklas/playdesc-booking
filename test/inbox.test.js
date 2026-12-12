@@ -73,6 +73,27 @@ test('contacted people stay in cool down until they reply, connect or are taken 
     assert.match(sug.body.note, /waiting/);
     assert.equal((await call(`/api/v3/inbox/${t.id}`, { cookie })).body.queued.length, 0);
     assert.equal((await call('/api/v3/inbox/999999/suggest', { cookie, body: {} })).status, 404);
+    // What it was based on is saved and can be opened (in its own window).
+    const based = (await call(`/api/v3/suggestions/${sug.body.id}`, { cookie })).body;
+    assert.equal(based.threadId, t.id);
+    assert.equal(based.text, sug.body.text);
+    assert.equal(based.research, null);
+    const sec = Object.fromEntries(based.sections.map((x) => [x.key, x]));
+    assert.match(sec.conversation.text, /Tell me more/);
+    assert.match(sec.status.text, /Anna wrote last/);
+    assert.equal(sec.research.text, '');
+    assert.ok(Array.isArray(sec.context.docs));
+    // A new web search about the company (test mode: finished at once), then a new suggestion that uses it.
+    const rs = (await call(`/api/v3/suggestions/${sug.body.id}/research`, { cookie, body: {} })).body;
+    assert.equal(rs.status, 'completed');
+    assert.equal((await call(`/api/v3/suggestions/${sug.body.id}`, { cookie })).body.research.id, rs.id);
+    const again = (await call(`/api/v3/suggestions/${sug.body.id}/again`, { cookie, body: {} })).body;
+    assert.notEqual(again.id, sug.body.id);
+    assert.equal(again.researched, true);
+    assert.match(again.text, /opening an office in Oslo/);
+    const based2 = (await call(`/api/v3/suggestions/${again.id}`, { cookie })).body;
+    assert.equal(based2.sections.find((x) => x.key === 'research').researchId, rs.id);
+    assert.equal((await call('/api/v3/suggestions/999999', { cookie })).status, 404);
 
     // Answering sends a message (the sending schedule is off = always open) and puts Anna back in cool down.
     assert.equal((await call(`/api/v3/inbox/${t.id}/reply`, { cookie, body: { text: '' } })).status, 400);

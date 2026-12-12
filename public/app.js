@@ -837,6 +837,32 @@ function renderInboxList() {
     </button>`).join('');
   $$('[data-ib-open]').forEach((b) => b.addEventListener('click', () => openThread(Number(b.dataset.ibOpen))));
 }
+/** The note under the reply box after a suggestion, with a button that opens what it was based on in a new window. */
+function showSuggestNote(r) {
+  const note = $('#ib-note');
+  if (!note) return;
+  note.innerHTML = `${r.note ? `${esc(r.note)} ` : ''}Read it through and edit before you send.
+    <div class="ib-suggest-more"><button type="button" class="small" data-sg-open="${r.id}">See what it was based on ↗</button>
+    <span class="muted small">Opens in a new window – there you can also run a new ChatGPT search about the company.</span></div>`;
+  note.hidden = false;
+  note.querySelector('[data-sg-open]').addEventListener('click', () => {
+    const w = window.open(`/suggestion.html?id=${r.id}`, `playdesc-suggestion-${ib.open}`, 'popup,width=860,height=940');
+    if (!w) toast('Your browser blocked the new window – allow pop-ups for playdesc.', true);
+  });
+}
+// A suggestion chosen in the "what it was based on" window goes into the reply box.
+if ('BroadcastChannel' in window) {
+  new BroadcastChannel('playdesc-reply').addEventListener('message', (e) => {
+    const m = e.data || {};
+    if (m.type !== 'use') return;
+    const ta = $('#ib-text');
+    if (ib.open !== m.threadId || !ta) { toast('Open the conversation in the inbox first, then click "Put in the reply box" again.', true); return; }
+    ta.value = m.text || '';
+    ta.dispatchEvent(new Event('input'));
+    showSuggestNote({ id: m.suggestionId, note: m.note });
+    toast('The suggestion is in the reply box');
+  });
+}
 async function openThread(id) {
   ib.open = id;
   renderInboxList();
@@ -879,9 +905,7 @@ async function openThread(id) {
       if (ib.open !== id) return;
       ta.value = r.text;
       count();
-      const note = $('#ib-note');
-      note.textContent = `${r.note ? `${r.note} ` : ''}Read it through and edit before you send.`;
-      note.hidden = false;
+      showSuggestNote(r);
       ta.focus();
     } catch (err) { toast(err.message, true); }
     btn.disabled = false; btn.textContent = 'Suggest again';

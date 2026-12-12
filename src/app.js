@@ -835,6 +835,21 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { inbox, today } = await getCtx(req.tenantId);
     res.json(await today.suggestReply(await inbox.thread(toId(req.params.id)), { user: req.user }));
   }));
+  // What a suggestion was based on (opened in its own window), a new web search, and a new suggestion.
+  app.get('/api/v3/suggestions/:id', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json(await today.suggestion(toId(req.params.id)));
+  }));
+  app.post('/api/v3/suggestions/:id/research', wrap(async (req, res) => {
+    const { inbox, today } = await getCtx(req.tenantId);
+    const sug = await today.suggestion(toId(req.params.id));
+    res.json(await today.researchForReply(await inbox.thread(sug.threadId), { user: req.user }));
+  }));
+  app.post('/api/v3/suggestions/:id/again', wrap(async (req, res) => {
+    const { inbox, today } = await getCtx(req.tenantId);
+    const sug = await today.suggestion(toId(req.params.id));
+    res.json(await today.suggestReply(await inbox.thread(sug.threadId), { user: req.user }));
+  }));
   app.post('/api/v3/inbox/:id/archive', wrap(async (req, res) => {
     const { inbox } = await getCtx(req.tenantId);
     await inbox.setArchived(toId(req.params.id), (req.body || {}).archived !== false);

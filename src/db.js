@@ -353,6 +353,23 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS inbox_threads_recent ON inbox_threads (last_at DESC);
   ALTER TABLE inbox_threads ADD COLUMN IF NOT EXISTS last_inbound_text TEXT;
+  -- Suggested inbox replies and exactly what each was based on (shown to the user)
+  CREATE TABLE IF NOT EXISTS reply_suggestions (
+    id SERIAL PRIMARY KEY,
+    thread_id INTEGER,
+    person_key TEXT NOT NULL DEFAULT '',
+    person_name TEXT NOT NULL DEFAULT '',
+    headline TEXT NOT NULL DEFAULT '',
+    company TEXT NOT NULL DEFAULT '',
+    account_name TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    sections JSONB NOT NULL DEFAULT '[]',
+    provider TEXT,
+    model TEXT,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
   -- People taken out of cool down by hand (they may show up in the lists again)
   CREATE TABLE IF NOT EXISTS cooldown_released (
     person_key TEXT PRIMARY KEY,

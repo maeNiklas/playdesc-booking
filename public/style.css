@@ -683,3 +683,25 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .ad-plan-more { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-weight: 500; }
 .ad-plan-more[hidden] { display: none; }
 .ad-plan-more input[type=date], .ad-plan-more select { max-width: 100%; }
+
+/* Suggested reply window */
+.sg-page { background: var(--sidebar); }
+.sg-wrap { max-width: 820px; margin: 0 auto; padding: 18px 16px 48px; }
+.sg-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+.sg-top .logo { height: 24px; }
+.sg-wrap h1 { margin-bottom: 4px; }
+.sg-card { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-top: 14px; }
+.sg-card h2 { margin-bottom: 8px; }
+.sg-reply { white-space: pre-wrap; padding: 12px 14px; border-radius: 10px; background: var(--sky-soft); }
+.sg-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.sg-running { display: flex; gap: 12px; align-items: center; padding: 10px 0; }
+.sg-findings { padding-left: 20px; } .sg-findings li { margin-bottom: 10px; }
+.sg-sec { border-top: 1px solid var(--border); padding: 8px 0; }
+.sg-sec > summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer; font-weight: 500; list-style: none; }
+.sg-sec > summary::-webkit-details-marker { display: none; }
+.sg-sec > summary::before { content: '▸'; color: var(--muted); margin-right: 6px; } .sg-sec[open] > summary::before { content: '▾'; }
+.sg-sec > summary span:first-child { flex: 1; }
+.sg-text { white-space: pre-wrap; font-size: 13px; background: var(--sidebar); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 8px; max-height: 420px; overflow: auto; overflow-wrap: anywhere; }
+.sg-doc { margin-top: 8px; } .sg-doc > summary { cursor: pointer; font-size: 13px; }
+.notice.info { background: var(--info-bg); border-color: transparent; color: var(--info); margin: 10px 0 0; }
+.ib-suggest-more { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
