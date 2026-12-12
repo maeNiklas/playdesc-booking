@@ -655,6 +655,8 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .ib-reply { padding: 12px 14px 14px; border-top: 1px solid var(--border); }
 .ib-reply textarea { width: 100%; resize: vertical; }
 .ib-reply .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; }
+.ib-reply .row .counter { margin-right: auto; }
+.ib-suggest-note { margin: 8px 0 0; padding: 8px 10px; background: var(--sidebar); border: 1px solid var(--border); border-radius: 8px; }
 .cd-list { display: flex; flex-direction: column; gap: 8px; }
 .cd-row { display: flex; gap: 12px; align-items: flex-start; background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
 .cd-main { flex: 1; min-width: 0; }

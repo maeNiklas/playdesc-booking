@@ -616,10 +616,116 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return publicResearch(row);
   }
 
-  return { build, latest, get, dismiss, generate, collect, research, researchStatus, getCriteria, saveCriteria, suggestCriteria, searchCandidates, SOURCES };
+  // ---------- Suggest a reply in the inbox ----------
+  /**
+   * Writes a suggested answer to an inbox conversation from everything we know: the whole conversation, the
+   * person's profile, web research, LinkedIn signals, what playdesc and colleagues sent earlier, and the status.
+   * `d` is what inbox.thread() returns. Returns { text, note, provider, model } – nothing is sent or stored.
+   */
+  async function suggestReply(d, { user } = {}) {
+    const t = d.thread;
+    const key = d.personKey || keyOf(t.profile_url);
+    const name = t.name || 'them';
+    const first = String(t.name || '').split(' ')[0] || 'them';
+    const sender = { id: t.account_id, name: t.account_name || 'the sender' };
+    const msgs = (d.messages || []).filter((m) => m.text);
+    if (!msgs.length) throw httpError(400, 'There is no conversation to answer yet.');
+
+    const profile = t.profile_url ? await profileFor(sender.id, t.profile_url) : { data: null };
+    const p = profile.data;
+    const research = key ? await db.get(`SELECT * FROM person_research WHERE person_key = $1 AND status = 'completed'
+      AND created_at > now() - interval '${RESEARCH_FRESH_DAYS} days' ORDER BY id DESC LIMIT 1`, [key]) : null;
+    const rs = research ? asJson(research.result) : null;
+    const item = key ? await db.get('SELECT why, approach, signals, company FROM today_items WHERE person_key = $1 ORDER BY id DESC LIMIT 1', [key]) : null;
+    const signals = item ? (asJson(item.signals) || []) : [];
+    const acts = key ? await db.all(`SELECT type, text, post_author_name, post_text, reaction_type, COALESCE(occurred_at, detected_at) AS at FROM linkedin_activities
+      WHERE actor_profile_url = $1 ORDER BY COALESCE(occurred_at, detected_at) DESC LIMIT 5`, [key]).catch(() => []) : [];
+    const sent = key ? await db.all(`SELECT text, mode, COALESCE(sent_at, created_at) AS at, sender_account_id, sender_account_name FROM prospect_messages
+      WHERE person_key = $1 AND status = 'sent' ORDER BY COALESCE(sent_at, created_at) DESC LIMIT 8`, [key]) : [];
+    const fromColleagues = sent.filter((h) => h.sender_account_id !== sender.id);
+    const firstContact = sent.filter((h) => h.sender_account_id === sender.id).pop();
+    const conn = key ? await db.get('SELECT detected_at, baseline FROM linkedin_connections WHERE account_id = $1 AND profile_url = $2', [sender.id, key]) : null;
+    const contact = key ? await db.get('SELECT company, title, email, connection_status FROM contacts WHERE linkedin_url = $1', [key]).catch(() => null) : null;
+    const viewed = key ? await db.get('SELECT last_seen_at FROM profile_viewers WHERE account_id = $1 AND viewer_url = $2', [sender.id, key]).catch(() => null) : null;
+
+    const daysAgo = (x) => (x ? Math.max(0, Math.round((Date.now() - new Date(x).getTime()) / 86400e3)) : null);
+    const last = msgs[msgs.length - 1];
+    const lastTheirs = [...msgs].reverse().find((m) => !m.fromMe);
+    const unanswered = msgs.filter((m) => m.fromMe && (!lastTheirs || new Date(m.at) > new Date(lastTheirs.at))).length;
+    const status = [
+      last.fromMe
+        ? `${sender.name} wrote last (${daysAgo(last.at) ?? '?'} days ago); ${first} has not answered ${unanswered > 1 ? `the last ${unanswered} messages` : 'it'} yet. Write a follow-up that adds something new – do not repeat what was said.`
+        : `${first} wrote last (${daysAgo(last.at) ?? '?'} days ago) and is waiting for an answer from ${sender.name}. Answer what they actually said.`,
+      `The conversation has ${msgs.length} ${msgs.length === 1 ? 'message' : 'messages'}${msgs[0]?.at ? `, starting ${iso(msgs[0].at)}` : ''}.`,
+      firstContact ? `${sender.name} first contacted ${first} from playdesc on ${iso(firstContact.at)} (${firstContact.mode === 'invite' ? 'connection request' : 'message'}).` : null,
+      conn && !conn.baseline ? `${first} connected with ${sender.name} on ${iso(conn.detected_at)}.` : conn ? `${first} is a first-degree connection of ${sender.name}.` : null,
+      contact?.connection_status && contact.connection_status !== 'unknown' ? `Connection status in the contact list: ${contact.connection_status.replace(/_/g, ' ')}.` : null,
+      d.queued?.length ? `Already scheduled from ${sender.name} and not yet sent: ${d.queued.map((q) => `"${clip(q.text, 200)}"`).join('; ')}. Do not repeat it.` : null,
+      t.archived ? 'The conversation was marked as done earlier.' : null,
+    ].filter(Boolean).join('\n');
+
+    const cfg = await ai.config();
+    const context = await contextText();
+    const system = [
+      `You help ${sender.name}, who works at a B2B company, answer a LinkedIn conversation. Use the context documents for what the company does, who it helps, its offer and its tone of voice.`,
+      'Read the whole conversation first. Then write the next message from the sender – the reply a thoughtful, experienced salesperson would send right now:',
+      '- If the recipient asked something, answer it directly and concretely, using only facts from the context documents. If the answer is not in the inputs, do not make it up – say you will check, or ask a short clarifying question.',
+      '- Move the conversation one natural step forward (often a short call or meeting, a relevant example, or one good question), at the pace the recipient sets. If they show interest, propose a concrete next step. If they are unsure, lower the bar.',
+      '- If they said no, not now, or asked not to be contacted, accept it gracefully in one or two sentences and do not push.',
+      '- Match their tone, length and level of formality. Keep it short: usually 1–4 sentences, at most 600 characters, unless their message needs a longer answer.',
+      '- Never repeat a sentence, offer or question that was already sent, and do not contradict anything the sender said. Never introduce the sender or the company again as if they had not met.',
+      '- Use what we know about the person (profile, recent LinkedIn activity, web research) only where it fits naturally – at most one detail. Never say or imply that we track, monitor or researched them' + (viewed ? ', but you may mention lightly that they looked at the sender\'s profile if it helps.' : '.'),
+      '- Sound like a real person: plain words, no hype, no buzzwords, no flattery, no emojis, no placeholders like [Name] or [link]. Do not sign with a name.',
+      `Write the reply in the language ${first} writes in. If that is unclear: ${languageInstruction(cfg.language)}`,
+      'Also write "note": one or two short sentences in English for the sender – what the situation is and what the reply tries to achieve. It is not sent.',
+      '',
+      '<context>',
+      context || '(No context documents added yet.)',
+      '</context>',
+    ].join('\n');
+    const prompt = [
+      `Sender: ${sender.name}`,
+      `Recipient: ${name}${t.headline ? ` – ${t.headline}` : ''}`,
+      p?.location ? `Location: ${p.location}` : null,
+      p?.industry ? `Industry: ${p.industry}` : null,
+      contact?.title || contact?.company ? `In the contact list: ${[contact.title, contact.company].filter(Boolean).join(' at ')}` : null,
+      p?.experience?.length ? `Experience:\n${p.experience.map((e) => `- ${e.title || '?'} at ${e.company || '?'} (${e.start || '?'}–${e.end || 'now'})${e.description ? `: ${e.description}` : ''}`).join('\n')}` : null,
+      p?.summary ? `About: ${p.summary}` : null,
+      '',
+      'Status:',
+      status,
+      '',
+      `The LinkedIn conversation between ${sender.name} and ${first} (oldest first):`,
+      ...msgs.slice(-30).map((m) => `${m.fromMe ? `${sender.name} (sender)` : first} · ${m.at ? iso(m.at) : '?'}: ${clip(m.text, 1200)}`),
+      fromColleagues.length ? `\nColleagues have also contacted ${first}:\n${fromColleagues.map((h) => `- ${iso(h.at)} from ${h.sender_account_name || '?'} (${h.mode === 'invite' ? 'connection request note' : 'message'}): ${clip(h.text, 300)}`).join('\n')}` : null,
+      item?.why ? `\nWhy playdesc suggested contacting ${first}: ${item.why}` : null,
+      item?.approach ? `Suggested approach then: ${item.approach}` : null,
+      signals.length ? `Signals:\n${signals.slice(0, 6).map((x) => `- ${iso(x.at) || '?'} · ${x.title}${x.text ? `: "${clip(x.text, 300)}"` : ''}`).join('\n')}` : null,
+      acts.length ? `\nRecent LinkedIn activity by ${first}:\n${acts.map((a) => `- ${iso(a.at) || '?'} · ${activityWhat(a)}${a.text ? `: "${clip(a.text, 300)}"` : ''}${a.post_text && a.type !== 'post' ? ` (on: "${clip(a.post_text, 200)}")` : ''}`).join('\n')}` : null,
+      rs ? `\nWeb research (${iso(research.created_at)}, identity match: ${rs.identity?.confidence || '?'}):\n${researchText(rs)}` : null,
+    ].filter((x) => x != null).join('\n');
+
+    const r = await ai.generateJSON({
+      system, prompt, schema: REPLY_SCHEMA, name: 'inbox_reply',
+      mockResult: () => ({
+        text: last.fromMe ? `Hi ${first}, a quick thought to add – would a short call next week be useful?` : `Hi ${first}, thanks for getting back to me! Happy to tell you more – would a 20-minute call next week work for you?`,
+        note: last.fromMe ? `${first} has not answered yet – a short follow-up with a new angle.` : `${first} replied and is waiting – the reply answers and proposes a short call.`,
+      }),
+    });
+    log(`Suggested an inbox reply to ${name} for ${user || '?'} (${r.provider})`);
+    return { text: String(r.data.text || '').trim().slice(0, MESSAGE_MAX), note: String(r.data.note || '').trim(), provider: r.provider, model: r.model, researched: !!rs };
+  }
+
+  return { build, latest, get, dismiss, generate, collect, research, researchStatus, suggestReply, getCriteria, saveCriteria, suggestCriteria, searchCandidates, SOURCES };
 }
 
 const RESEARCH_FRESH_DAYS = 30;
+const REPLY_SCHEMA = {
+  type: 'object',
+  properties: { text: { type: 'string' }, note: { type: 'string' } },
+  required: ['text', 'note'],
+  additionalProperties: false,
+};
 // How many of the latest LinkedIn messages between sender and recipient the AI reads before writing.
 const CONVO_COUNT = 20;
 const asJson = (v) => (typeof v === 'string' ? JSON.parse(v) : v);

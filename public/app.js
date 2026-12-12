@@ -861,7 +861,8 @@ async function openThread(id) {
     <div class="ib-msgs">${bubbles}${queued}</div>
     <div class="ib-reply">
       <textarea id="ib-text" rows="4" placeholder="Write a reply to ${esc((t.name || '').split(' ')[0] || 'them')}…" data-limit="1900"></textarea>
-      <div class="row"><span class="counter" id="ib-count"></span><button type="button" class="primary" id="ib-send">Send reply</button></div>
+      <div class="ib-suggest-note muted small" id="ib-note" hidden></div>
+      <div class="row"><span class="counter" id="ib-count"></span><button type="button" id="ib-suggest" title="Writes a reply from the conversation, what we know about ${esc((t.name || '').split(' ')[0] || 'them')}, your Context and the status">Suggest reply</button><button type="button" class="primary" id="ib-send">Send reply</button></div>
       <p class="muted small">Sent from ${esc(t.account_name || 'the account')} on LinkedIn. Outside the sending schedule the reply is queued until the next sending window.</p>
     </div>`;
   const msgs = box.querySelector('.ib-msgs');
@@ -869,6 +870,22 @@ async function openThread(id) {
   const ta = $('#ib-text');
   const count = () => { $('#ib-count').textContent = ta.value.length ? `${ta.value.length} / 1900` : ''; $('#ib-count').classList.toggle('error', ta.value.length > 1900); };
   ta.addEventListener('input', count);
+  $('#ib-suggest').addEventListener('click', async () => {
+    const btn = $('#ib-suggest');
+    if (ta.value.trim() && !confirm('Replace what you have written with a suggested reply?')) return;
+    btn.disabled = true; btn.textContent = 'Writing…';
+    try {
+      const r = await api(`/v3/inbox/${id}/suggest`, { body: {} });
+      if (ib.open !== id) return;
+      ta.value = r.text;
+      count();
+      const note = $('#ib-note');
+      note.textContent = `${r.note ? `${r.note} ` : ''}Read it through and edit before you send.`;
+      note.hidden = false;
+      ta.focus();
+    } catch (err) { toast(err.message, true); }
+    btn.disabled = false; btn.textContent = 'Suggest again';
+  });
   $('#ib-send').addEventListener('click', async () => {
     const btn = $('#ib-send');
     btn.disabled = true; btn.textContent = 'Sending…';

@@ -66,6 +66,14 @@ test('contacted people stay in cool down until they reply, connect or are taken 
     assert.equal(th.messages[1].fromMe, false);
     assert.match(th.messages[1].text, /Tell me more/);
 
+    // A suggested reply is written from the conversation (test mode: canned text) – nothing is sent.
+    const sug = await call(`/api/v3/inbox/${t.id}/suggest`, { cookie, body: {} });
+    assert.equal(sug.status, 200, JSON.stringify(sug.body));
+    assert.match(sug.body.text, /Hi Anna, thanks for getting back/);
+    assert.match(sug.body.note, /waiting/);
+    assert.equal((await call(`/api/v3/inbox/${t.id}`, { cookie })).body.queued.length, 0);
+    assert.equal((await call('/api/v3/inbox/999999/suggest', { cookie, body: {} })).status, 404);
+
     // Answering sends a message (the sending schedule is off = always open) and puts Anna back in cool down.
     assert.equal((await call(`/api/v3/inbox/${t.id}/reply`, { cookie, body: { text: '' } })).status, 400);
     const sent = (await call(`/api/v3/inbox/${t.id}/reply`, { cookie, body: { text: 'Happy to! Do you have 15 minutes on Tuesday?' } })).body;

@@ -831,6 +831,10 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { inbox } = await getCtx(req.tenantId);
     res.json(await inbox.reply(toId(req.params.id), { text: (req.body || {}).text, user: req.user }));
   }));
+  app.post('/api/v3/inbox/:id/suggest', wrap(async (req, res) => {
+    const { inbox, today } = await getCtx(req.tenantId);
+    res.json(await today.suggestReply(await inbox.thread(toId(req.params.id)), { user: req.user }));
+  }));
   app.post('/api/v3/inbox/:id/archive', wrap(async (req, res) => {
     const { inbox } = await getCtx(req.tenantId);
     await inbox.setArchived(toId(req.params.id), (req.body || {}).archived !== false);

@@ -291,7 +291,7 @@ function createInboxService({ db, linkup, listAccounts, prospects, log = console
     const outreach = t.outreach_key ? await db.all(`SELECT mode, text, COALESCE(sent_at, created_at) AS at FROM prospect_messages WHERE person_key = $1 AND status = 'sent'
       ORDER BY COALESCE(sent_at, created_at)`, [t.outreach_key]) : [];
     if (t.unread) await db.run('UPDATE inbox_threads SET unread = false WHERE id = $1', [id]);
-    return { thread: publicThread({ ...t, unread: false }), messages, queued, outreach, error };
+    return { thread: publicThread({ ...t, unread: false }), personKey: key, messages, queued, outreach, error };
   }
 
   /** Answers a conversation. Goes through the same sending schedule and limits as all other messages. */
